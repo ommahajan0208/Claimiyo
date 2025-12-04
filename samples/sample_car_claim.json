@@ -1,0 +1,19 @@
+{
+  "claim_type": "car",
+  "policy_number": "CAR-2024-001234",
+  "policy_holder": "Jane Smith",
+  "incident_date": "2024-01-15",
+  "incident_location": "Highway 101, Exit 23",
+  "description": "Rear-end collision while stopped at traffic light. Damage to rear bumper and trunk.",
+  "estimated_damage": "moderate",
+  "vehicle_info": {
+    "make": "Toyota",
+    "model": "Camry",
+    "year": 2020,
+    "vin": "1HGBH41JXMN109186"
+  },
+  "contact": {
+    "phone": "+1-555-0123",
+    "email": "jane.smith@email.com"
+  }
+}

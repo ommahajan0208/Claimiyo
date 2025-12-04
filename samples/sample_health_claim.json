@@ -1,0 +1,45 @@
+{
+  "claim_type": "health",
+  "policy_number": "HEALTH-2024-567890",
+  "policy_holder": "John Doe",
+  "patient_name": "John Doe",
+  "patient_dob": "1985-03-15",
+  "date_of_service": "2024-01-20",
+  "provider": "City General Hospital",
+  "provider_npi": "1234567890",
+  "diagnosis": "Closed fracture of distal radius, right wrist",
+  "diagnosis_codes": ["S52.501A"],
+  "procedure_codes": ["73110", "29065"],
+  "treatment_description": "X-ray examination of right wrist, application of short arm cast for fracture stabilization",
+  "claim_amount": 1850.00,
+  "itemized_charges": [
+    {
+      "description": "Emergency room visit",
+      "code": "99284",
+      "amount": 450.00
+    },
+    {
+      "description": "X-ray, wrist, minimum 3 views",
+      "code": "73110",
+      "amount": 200.00
+    },
+    {
+      "description": "Cast application, forearm",
+      "code": "29065",
+      "amount": 150.00
+    },
+    {
+      "description": "Physician services",
+      "code": "99213",
+      "amount": 250.00
+    },
+    {
+      "description": "Medical supplies",
+      "amount": 800.00
+    }
+  ],
+  "contact": {
+    "phone": "+1-555-0456",
+    "email": "john.doe@email.com"
+  }
+}
