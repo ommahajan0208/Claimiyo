@@ -37,7 +37,7 @@ class ClaimState(TypedDict, total=False):
     coverage_valid: Optional[bool]
     
     # Final decision
-    decision: Optional[str]  # 'approved', 'rejected', 'needs_review'
+    final_decision: Optional[str]  # 'approved', 'rejected', 'needs_review'
     approved_amount: Optional[float]
     reasoning: Optional[str]
     

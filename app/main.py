@@ -18,10 +18,10 @@ app = FastAPI(
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify actual origins
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=["*"],  # In production, specify actual origins--Allow requests from any domain (any website)
+    allow_credentials=True,  # Allow cookies, authentication headers, tokens, etc
+    allow_methods=["*"],  # Allows ALL HTTP methods from the browser
+    allow_headers=["*"],   # Allow any custom header sent by the frontend
 )
 
 # Initialize databases on startup

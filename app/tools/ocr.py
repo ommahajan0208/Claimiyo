@@ -47,3 +47,24 @@ def extract_text(image_path: str) -> str:
     logger.info(f"Extracted {len(mock_text)} characters from image")
     
     return mock_text.strip()
+
+
+
+# # Using AWS Textract
+# import boto3
+
+# textract = boto3.client('textract')
+
+# def extract_text(image_path: str) -> str:
+#     with open(image_path, 'rb') as document:
+#         response = textract.detect_document_text(
+#             Document={'Bytes': document.read()}
+#         )
+    
+#     # Extract text from response
+#     text = ""
+#     for item in response['Blocks']:
+#         if item['BlockType'] == 'LINE':
+#             text += item['Text'] + "\n"
+    
+#     return text

@@ -55,6 +55,7 @@ async def submit_claim(
             **additional_data
         }
         
+        # Need to rewrite it as result step takes time
         # Run workflow
         result = await run_claim_workflow(claim_payload, image)
         

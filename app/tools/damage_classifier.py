@@ -54,3 +54,33 @@ def classify_damage(image_path: str) -> Dict[str, Any]:
     logger.info(f"Damage classification result: {result}")
     
     return result
+
+
+
+# # Using OpenAI GPT-4 Vision
+# from openai import OpenAI
+# from PIL import Image
+# import base64
+
+# def classify_damage(image_path: str):
+#     client = OpenAI()
+    
+#     # Encode image
+#     with open(image_path, "rb") as img:
+#         base64_image = base64.b64encode(img.read()).decode()
+    
+#     # Call GPT-4 Vision
+#     response = client.chat.completions.create(
+#         model="gpt-4-vision-preview",
+#         messages=[{
+#             "role": "user",
+#             "content": [
+#                 {"type": "text", "text": "Analyze this car damage. Classify severity (minor/moderate/severe) and identify damage types (dent, scratch, broken glass, etc.)."},
+#                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}}
+#             ]
+#         }]
+#     )
+    
+#     # Parse response
+#     result = parse_vision_response(response.choices[0].message.content)
+#     return result

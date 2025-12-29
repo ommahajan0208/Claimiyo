@@ -49,7 +49,7 @@ def decide(state: ClaimState) -> ClaimState:
         approved_amount = estimated_amount
         reasoning = f"Claim approved. {agent_reasoning}"
     
-    state["decision"] = decision
+    state["final_decision"] = decision
     state["approved_amount"] = approved_amount
     state["reasoning"] = reasoning
     state["status"] = "completed"
@@ -59,7 +59,7 @@ def decide(state: ClaimState) -> ClaimState:
         "node": "decision_node",
         "timestamp": datetime.utcnow().isoformat() + "Z",
         "action": "Decision made",
-        "decision": decision,
+        "final_decision": decision,
         "approved_amount": approved_amount
     })
     

@@ -15,7 +15,7 @@ def run_car_agent(state: ClaimState) -> Dict[str, Any]:
     1. Classify damage from image (if available)
     2. Extract text from documents
     3. Check policy coverage
-    4. Estimate repair costs
+    4. Estimate repair costs 
     5. Provide reasoning and recommendation
     """
     logger.info(f"Running car agent for claim {state['claim_id']}")
@@ -88,3 +88,63 @@ def run_car_agent(state: ClaimState) -> Dict[str, Any]:
         "policy_info": policy_info,
         "ocr_text": ocr_text
     }
+
+
+
+
+# # PRODUCTION (Real LLM with ReAct):
+# from langchain.agents import create_react_agent, AgentExecutor
+# from langchain_openai import ChatOpenAI
+# from langchain.prompts import PromptTemplate
+# from langchain.tools import tool
+
+# # Define tools as LangChain tools
+# @tool
+# def classify_vehicle_damage(image_path: str) -> str:
+#     """Classifies vehicle damage severity from an image."""
+#     result = damage_classifier.classify_damage(image_path)
+#     return f"Severity: {result['severity']}, Types: {result['damage_types']}"
+
+# @tool
+# def get_repair_estimate(damage_info: dict) -> float:
+#     """Estimates repair costs based on damage assessment."""
+#     return estimate.estimate_cost(damage_info)
+
+# def run_car_agent(state):
+#     # Create LLM
+#     llm = ChatOpenAI(model="gpt-4", temperature=0)
+    
+#     # Define tools
+#     tools = [classify_vehicle_damage, get_repair_estimate, ...]
+    
+#     # Create prompt
+#     prompt = PromptTemplate.from_template("""
+#     You are a car insurance claims agent. Analyze this claim:
+    
+#     Policy: {policy_number}
+#     Description: {description}
+#     Image: {image_path}
+    
+#     Use available tools to:
+#     1. Assess damage severity
+#     2. Estimate repair costs
+#     3. Check policy coverage
+    
+#     Provide your reasoning and final estimate.
+#     """)
+    
+#     # Create ReAct agent
+#     agent = create_react_agent(llm, tools, prompt)
+#     executor = AgentExecutor(agent=agent, tools=tools)
+    
+#     # Run agent
+#     result = executor.invoke({
+#         "policy_number": state["policy_number"],
+#         "description": state["description"],
+#         "image_path": state["image_path"]
+#     })
+    
+#     return {
+#         "reasoning": result["output"],
+#         "estimated_amount": extract_amount_from_output(result["output"])
+#     }
