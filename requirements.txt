@@ -14,6 +14,10 @@ langchain-community==0.0.10
 # AI/ML
 openai==1.7.2
 # anthropic==0.8.0  # Optional
+ultralytics
+huggingface_hub
+torch
+torchvision
 
 # Image processing
 Pillow==10.2.0
