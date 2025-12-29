@@ -106,7 +106,7 @@ def get_claim_status(claim_id):
         claim = response.json()
         
         print(f"Status: {claim.get('status')}")
-        print(f"Decision: {claim.get('decision')}")
+        print(f"Decision: {claim.get('final_decision')}")
         print(f"Amount: ${claim.get('approved_amount', 0):,.2f}")
         print(f"Reasoning: {claim.get('reasoning', 'N/A')}")
         
