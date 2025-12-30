@@ -1,86 +1,311 @@
-"""Health insurance agent using ReAct pattern."""
+"""Health insurance agent using LangChain ReAct pattern."""
 import logging
-from typing import Dict, Any
+import json
+from typing import Dict, Any, List, Optional
 from app.graph.state_schemas import ClaimState
-from app.tools import medical_code_extractor, policy_lookup, estimate
+from app.langchain_utils import create_llm, create_react_agent_executor
+from app.tools.langchain_tools import get_health_agent_tools
+from app.agents.prompts import get_health_agent_prompt
+from app.config import (
+    AGENT_MAX_ITERATIONS,
+    AGENT_MAX_EXECUTION_TIME,
+    AGENT_MAX_TOKENS,
+    AGENT_TIMEOUT,
+    AGENT_VERBOSE
+)
 
 logger = logging.getLogger(__name__)
 
 
 def run_health_agent(state: ClaimState) -> Dict[str, Any]:
     """
-    Run health insurance agent to assess medical claim.
+    Run health insurance agent using LangChain ReAct pattern to assess medical claim.
     
-    Steps:
-    1. Extract medical codes from claim
-    2. Validate codes and procedures
-    3. Check policy coverage
-    4. Estimate approved amount
-    5. Provide reasoning and recommendation
+    The agent will:
+    1. Use tools to extract medical codes, check policy, estimate costs, and detect fraud
+    2. Make APPROVE/REJECT decision with reasoning
+    3. Return structured output with decision, reasoning, and intermediate steps
+    
+    Args:
+        state: Current claim state with claim information
+        
+    Returns:
+        Dictionary with:
+        - decision: "APPROVE" or "REJECT"
+        - reasoning: Explanation of the decision
+        - estimated_amount: Approved amount
+        - confidence_score: Confidence in the decision (0.0 to 1.0)
+        - key_factors: List of factors that influenced the decision
+        - medical_codes_valid: Whether medical codes are valid
+        - tools_used: List of tools used during execution
+        - intermediate_steps: List of agent execution steps for traceability
+        - error: Error message if execution failed
     """
-    logger.info(f"Running health agent for claim {state['claim_id']}")
+    claim_id = state.get("claim_id", "unknown")
+    logger.info(f"Running health agent (ReAct) for claim {claim_id}")
     
-    claim_data = state.get("claim_data", {})
-    
-    # Gather information
-    medical_codes = {}
-    policy_info = {}
-    estimated_cost = 0.0
-    
-    # Step 1: Extract and validate medical codes
     try:
-        medical_codes = medical_code_extractor.extract_codes(claim_data)
-        logger.info(f"Extracted codes: {medical_codes.get('diagnosis_codes', [])}")
+        # Get tools and prompt for health agent
+        tools = get_health_agent_tools()
+        prompt = get_health_agent_prompt()
+        
+        # Create LLM with deterministic settings for consistent decisions
+        llm = create_llm(
+            temperature=0.0,
+            max_tokens=AGENT_MAX_TOKENS,
+            timeout=AGENT_TIMEOUT
+        )
+        
+        # Create ReAct agent executor
+        executor = create_react_agent_executor(
+            tools=tools,
+            prompt=prompt,
+            llm=llm,
+            verbose=AGENT_VERBOSE,
+            handle_parsing_errors=True,
+            max_iterations=AGENT_MAX_ITERATIONS,
+            max_execution_time=AGENT_MAX_EXECUTION_TIME,
+            return_intermediate_steps=True
+        )
+        
+        # Prepare input for the agent as a formatted string
+        claim_data = state.get("claim_data", {})
+        claim_data_str = json.dumps(claim_data, indent=2)
+        input_text = f"""Policy Number: {state.get('policy_number', '')}
+Description: {state.get('description', '')}
+Claim Data:
+{claim_data_str}
+
+Your analysis process should:
+1. Extract and validate medical codes (ICD and CPT) using extract_medical_codes
+2. Retrieve policy information using get_policy_information
+3. Estimate approved amount using estimate_repair_cost
+4. Check for fraud indicators using check_fraud_indicators (if needed)
+5. Analyze all information and make a decision
+
+Decision Criteria:
+- APPROVE if: treatment is medically necessary, codes are valid, within policy coverage, amounts are reasonable
+- REJECT if: not covered by policy, invalid codes, excessive charges, or fraud indicators present
+- Consider medical necessity and standard billing practices"""
+        
+        input_data = {"input": input_text}
+        
+        logger.info(f"Invoking health agent executor for claim {claim_id}")
+        
+        # Execute the agent
+        result = executor.invoke(input_data)
+        
+        # Parse the output
+        agent_output = _parse_agent_output(result, claim_id)
+        
+        # Extract intermediate steps for traceability
+        intermediate_steps = _extract_intermediate_steps(result.get("intermediate_steps", []))
+        agent_output["intermediate_steps"] = intermediate_steps
+        
+        # Extract tools used
+        tools_used = _extract_tools_used(result.get("intermediate_steps", []))
+        agent_output["tools_used"] = tools_used
+        
+        logger.info(
+            f"Health agent completed for claim {claim_id}: "
+            f"Decision={agent_output.get('decision')}, "
+            f"Amount=${agent_output.get('estimated_amount', 0.0):.2f}, "
+            f"Confidence={agent_output.get('confidence_score', 0.0):.2f}, "
+            f"Tools used: {len(tools_used)}"
+        )
+        
+        return agent_output
+        
     except Exception as e:
-        logger.error(f"Error extracting medical codes: {e}")
-        medical_codes = {"error": str(e)}
+        error_msg = f"Error in health agent execution: {str(e)}"
+        logger.error(f"Health agent error for claim {claim_id}: {error_msg}", exc_info=True)
+        return _create_error_response(error_msg, claim_id)
+
+
+def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]:
+    """
+    Parse agent output and extract decision, reasoning, and other fields.
     
-    # Step 2: Get policy information
-    try:
-        policy_info = policy_lookup.get_policy_info(state.get("policy_number", ""))
-    except Exception as e:
-        logger.error(f"Error getting policy info: {e}")
-        policy_info = {"error": str(e)}
+    Args:
+        result: Agent executor result dictionary
+        claim_id: Claim ID for logging
+        
+    Returns:
+        Parsed agent output dictionary
+    """
+    output_text = result.get("output", "")
     
-    # Step 3: Estimate approved amount
-    try:
-        estimate_input = {
-            "claim_type": "health",
-            "claim_amount": claim_data.get("claim_amount", 0.0),
-            "diagnosis_codes": medical_codes.get("diagnosis_codes", []),
-            "procedure_codes": medical_codes.get("procedure_codes", []),
-            "policy_info": policy_info
+    # Try to extract JSON from the output
+    json_data = _extract_json_from_text(output_text)
+    
+    if not json_data:
+        logger.warning(
+            f"Could not parse JSON from health agent output for claim {claim_id}. "
+            f"Output preview: {output_text[:200]}"
+        )
+        # Fallback: try to extract decision from text
+        decision = _extract_decision_from_text(output_text)
+        return {
+            "decision": decision,
+            "reasoning": output_text,
+            "estimated_amount": 0.0,
+            "confidence_score": 0.5,
+            "key_factors": [],
+            "medical_codes_valid": False,
+            "requires_review": True,
+            "parsing_error": "Could not parse structured output",
+            "raw_output": output_text
         }
-        estimated_cost = estimate.estimate_cost(estimate_input)
-        logger.info(f"Estimated approved amount: ${estimated_cost:,.2f}")
-    except Exception as e:
-        logger.error(f"Error estimating cost: {e}")
-        estimated_cost = claim_data.get("claim_amount", 0.0) * 0.8  # Default to 80% of claimed
     
-    # Step 4: Generate reasoning
-    reasoning_parts = []
+    # Ensure decision is uppercase
+    if "decision" in json_data:
+        json_data["decision"] = json_data["decision"].upper()
     
-    if claim_data.get("diagnosis"):
-        reasoning_parts.append(f"Diagnosis: {claim_data['diagnosis']}")
+    # Validate and set defaults
+    if "decision" not in json_data or json_data["decision"] not in ["APPROVE", "REJECT"]:
+        logger.warning(f"Invalid or missing decision in output for claim {claim_id}, defaulting to REJECT")
+        json_data["decision"] = "REJECT"
+        json_data["requires_review"] = True
     
-    if claim_data.get("treatment_description"):
-        reasoning_parts.append(f"Treatment: {claim_data['treatment_description']}")
+    if "estimated_amount" not in json_data:
+        json_data["estimated_amount"] = 0.0
     
-    if medical_codes.get("diagnosis_codes"):
-        reasoning_parts.append(f"ICD codes: {', '.join(medical_codes['diagnosis_codes'])}")
+    if "confidence_score" not in json_data:
+        json_data["confidence_score"] = 0.5
     
-    if estimated_cost > 0:
-        claimed = claim_data.get("claim_amount", 0.0)
-        reasoning_parts.append(f"Claimed: ${claimed:,.2f}, Approved: ${estimated_cost:,.2f}")
+    if "key_factors" not in json_data:
+        json_data["key_factors"] = []
     
-    if policy_info.get("copay"):
-        reasoning_parts.append(f"Patient copay: ${policy_info['copay']}")
+    if "medical_codes_valid" not in json_data:
+        json_data["medical_codes_valid"] = False
     
-    reasoning = ". ".join(reasoning_parts) + "."
+    return json_data
+
+
+def _extract_json_from_text(text: str) -> Optional[Dict[str, Any]]:
+    """Extract JSON object from text, handling various formats."""
+    import re
     
+    if not text:
+        return None
+    
+    # Try direct JSON parse first
+    try:
+        return json.loads(text.strip())
+    except:
+        pass
+    
+    # Try to find JSON in code blocks
+    json_match = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', text, re.DOTALL)
+    if json_match:
+        try:
+            return json.loads(json_match.group(1))
+        except:
+            pass
+    
+    # Try to find JSON object in text
+    json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', text, re.DOTALL)
+    if json_match:
+        try:
+            return json.loads(json_match.group(0))
+        except:
+            pass
+    
+    # Try to extract just the JSON part if it starts with {
+    start_idx = text.find('{')
+    if start_idx != -1:
+        # Find matching closing brace
+        brace_count = 0
+        for i in range(start_idx, len(text)):
+            if text[i] == '{':
+                brace_count += 1
+            elif text[i] == '}':
+                brace_count -= 1
+                if brace_count == 0:
+                    try:
+                        return json.loads(text[start_idx:i+1])
+                    except:
+                        pass
+    
+    return None
+
+
+def _extract_decision_from_text(text: str) -> str:
+    """Extract decision (APPROVE/REJECT) from text if JSON parsing fails."""
+    text_upper = text.upper()
+    if "APPROVE" in text_upper and "REJECT" not in text_upper:
+        return "APPROVE"
+    elif "REJECT" in text_upper:
+        return "REJECT"
+    else:
+        return "REJECT"  # Default to reject if unclear
+
+
+def _extract_intermediate_steps(intermediate_steps: List) -> List[Dict[str, Any]]:
+    """
+    Extract and format intermediate steps from agent execution.
+    
+    Args:
+        intermediate_steps: List of intermediate steps from agent executor
+        
+    Returns:
+        List of formatted step dictionaries
+    """
+    from datetime import datetime
+    
+    formatted_steps = []
+    
+    for step in intermediate_steps:
+        if isinstance(step, tuple) and len(step) >= 2:
+            action = step[0]
+            observation = step[1]
+            
+            step_info = {
+                "timestamp": datetime.utcnow().isoformat() + "Z",
+                "action": {
+                    "tool": getattr(action, "tool", "unknown"),
+                    "tool_input": str(getattr(action, "tool_input", ""))[:500],  # Limit length
+                    "log": str(getattr(action, "log", ""))[:500] if hasattr(action, "log") else ""
+                },
+                "observation": str(observation)[:1000]  # Limit observation length
+            }
+            formatted_steps.append(step_info)
+    
+    return formatted_steps
+
+
+def _extract_tools_used(intermediate_steps: List) -> List[str]:
+    """Extract list of tool names used during execution."""
+    tools = set()
+    for step in intermediate_steps:
+        if isinstance(step, tuple) and len(step) > 0:
+            action = step[0]
+            if hasattr(action, "tool"):
+                tools.add(action.tool)
+    return sorted(list(tools))
+
+
+def _create_error_response(error_msg: str, claim_id: str) -> Dict[str, Any]:
+    """
+    Create error response when agent execution fails.
+    
+    Args:
+        error_msg: Error message
+        claim_id: Claim ID for logging
+        
+    Returns:
+        Error response dictionary
+    """
+    logger.error(f"Creating error response for claim {claim_id}: {error_msg}")
     return {
-        "reasoning": reasoning,
-        "estimated_amount": estimated_cost,
-        "medical_codes": medical_codes,
-        "policy_info": policy_info
+        "decision": "REJECT",
+        "reasoning": f"Error during agent execution: {error_msg}. Claim requires manual review.",
+        "estimated_amount": 0.0,
+        "confidence_score": 0.0,
+        "key_factors": [f"Execution error: {error_msg}"],
+        "medical_codes_valid": False,
+        "tools_used": [],
+        "intermediate_steps": [],
+        "error": error_msg,
+        "requires_review": True
     }
