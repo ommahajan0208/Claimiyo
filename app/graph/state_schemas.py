@@ -30,6 +30,7 @@ class ClaimState(TypedDict, total=False):
     agent_output: Optional[Dict[str, Any]]
     agent_reasoning: Optional[str]
     estimated_amount: Optional[float]
+    intermediate_steps: Optional[List[Dict[str, Any]]]  # ReAct agent execution steps
     
     # Verification
     verification_result: Optional[Dict[str, Any]]
