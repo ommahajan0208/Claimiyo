@@ -16,7 +16,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 # Model configuration
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.0-flash-exp")  # Default: Gemini (use gemini-2.0-flash-exp, gemini-1.5-flash, or gemini-1.5-pro)
+LLM_MODEL = os.getenv("LLM_MODEL", "gemini-1.5-flash")  # Default: Gemini (use gemini-2.0-flash-exp, gemini-1.5-flash, or gemini-1.5-pro)
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").lower()  # "gemini" or "openai"
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.0"))
 
