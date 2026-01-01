@@ -52,8 +52,10 @@ def execute(state: ClaimState) -> ClaimState:
         
         # Store intermediate steps for traceability (if not already in state)
         intermediate_steps = agent_output.get("intermediate_steps", [])
-        if "intermediate_steps" not in state:
+        # Initialize intermediate_steps if it doesn't exist or is None
+        if state.get("intermediate_steps") is None:
             state["intermediate_steps"] = []
+        # Extend with new steps if any
         if intermediate_steps:
             state["intermediate_steps"].extend(intermediate_steps)
         

@@ -46,7 +46,8 @@ async def run_claim_workflow(claim_data: Dict[str, Any], image: Optional[UploadF
         "image_path": image_path,
         "submitted_at": datetime.utcnow().isoformat() + "Z",
         "status": "processing",
-        "traces": []
+        "traces": [],
+        "intermediate_steps": []  # Initialize for storing agent execution steps
     }
     
     # Save initial run metadata
@@ -65,13 +66,19 @@ async def run_claim_workflow(claim_data: Dict[str, Any], image: Optional[UploadF
         final_state = workflow.invoke(initial_state)
         
         # Save results
+        # Ensure decision is always "Approved" or "Rejected" (never null)
+        decision = final_state.get("decision", "Rejected")
+        if decision not in ["Approved", "Rejected"]:
+            # Fallback: convert any other value to Rejected
+            decision = "Rejected"
+        
         save_claim(claim_id, {
             "claim_id": claim_id,
             "claim_type": final_state.get("claim_type"),
             "status": final_state.get("status", "completed"),
-            "decision": final_state.get("decision"),
-            "approved_amount": final_state.get("approved_amount"),
-            "reasoning": final_state.get("reasoning"),
+            "decision": decision,
+            "approved_amount": final_state.get("approved_amount", 0.0),
+            "reasoning": final_state.get("reasoning", "No reasoning provided"),
             "submitted_at": initial_state["submitted_at"],
             "processed_at": datetime.utcnow().isoformat() + "Z"
         })

@@ -23,33 +23,35 @@ def decide(state: ClaimState) -> ClaimState:
     estimated_amount = state.get("estimated_amount", 0.0)
     agent_reasoning = state.get("agent_reasoning", "")
     
-    # Decision logic
+    # Decision logic - strictly Approved or Rejected
     if len(fraud_indicators) > 0:
-        decision = "rejected"
+        decision = "Rejected"
         approved_amount = 0.0
         reasoning = f"Claim rejected due to fraud indicators: {', '.join(fraud_indicators)}"
     
     elif not coverage_valid:
-        decision = "rejected"
+        decision = "Rejected"
         approved_amount = 0.0
         reasoning = "Claim rejected: coverage validation failed"
     
-    elif estimated_amount > 50000:  # High value threshold
-        decision = "needs_review"
+    elif estimated_amount > 50000:  # High value threshold - reject for safety
+        decision = "Rejected"
         approved_amount = 0.0
-        reasoning = f"Claim requires manual review: high estimated amount (${estimated_amount:,.2f})"
+        reasoning = f"Claim rejected: high estimated amount (${estimated_amount:,.2f}) requires manual review"
     
     elif estimated_amount == 0.0:
-        decision = "rejected"
+        decision = "Rejected"
         approved_amount = 0.0
         reasoning = "Claim rejected: unable to estimate valid claim amount"
     
     else:
-        decision = "approved"
+        decision = "Approved"
         approved_amount = estimated_amount
         reasoning = f"Claim approved. {agent_reasoning}"
     
-    state["final_decision"] = decision
+    # Set both decision and final_decision for compatibility
+    state["decision"] = decision
+    state["final_decision"] = decision.lower()  # Keep lowercase for internal use
     state["approved_amount"] = approved_amount
     state["reasoning"] = reasoning
     state["status"] = "completed"
@@ -59,7 +61,7 @@ def decide(state: ClaimState) -> ClaimState:
         "node": "decision_node",
         "timestamp": datetime.utcnow().isoformat() + "Z",
         "action": "Decision made",
-        "final_decision": decision,
+        "final_decision": decision.lower(),
         "approved_amount": approved_amount
     })
     
