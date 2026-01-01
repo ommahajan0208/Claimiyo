@@ -7,7 +7,8 @@ pydantic-settings==2.1.0
 
 # LangChain & LangGraph
 langchain==0.1.0
-langchain-openai==0.0.2
+langchain-openai==0.0.2  # Optional: for OpenAI support
+langchain-google-genai>=1.0.0  # Google Gemini support
 langgraph==0.0.20
 langchain-community==0.0.10
 
@@ -26,6 +27,7 @@ pytesseract==0.3.10
 # Utilities
 python-dotenv==1.0.0
 aiofiles==23.2.1
+typing_extensions>=4.8.0
 
 # Testing
 pytest==7.4.4
