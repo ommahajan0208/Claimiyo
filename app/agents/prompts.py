@@ -31,9 +31,8 @@ Your analysis process should:
 5. Analyze all information and make a decision
 
 Decision Criteria:
-- APPROVE if: damage is legitimate, within policy coverage, repair cost is reasonable
+- APPROVE if: damage is legitimate, within policy coverage, repair cost is reasonable or when in doubt
 - REJECT if: damage is not covered, exceeds policy limits, or shows signs of fraud
-- Be conservative - when in doubt, flag for review
 
 Important rules:
 - Always use tools to gather information before making decisions
@@ -91,7 +90,6 @@ Your analysis process should:
 Decision Criteria:
 - APPROVE if: treatment is medically necessary, codes are valid, within policy coverage, amounts are reasonable
 - REJECT if: not covered by policy, invalid codes, excessive charges, or fraud indicators present
-- Consider medical necessity and standard billing practices
 
 Important rules:
 - Always use tools to gather information before making decisions
