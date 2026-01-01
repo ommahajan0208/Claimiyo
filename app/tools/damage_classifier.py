@@ -1,26 +1,86 @@
 """Damage classifier tool for analyzing vehicle damage from images."""
 import logging
-import random
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from pathlib import Path
+from huggingface_hub import hf_hub_download
+from ultralytics import YOLO
 
 logger = logging.getLogger(__name__)
+
+# Class mapping (based on model output: 0=Minor, 1=Moderate, 2=Severe)
+CLASS_NAMES = {
+    0: "minor",
+    1: "moderate",
+    2: "severe"
+}
+
+# Global model cache
+_model: Optional[YOLO] = None
+_model_path: Optional[str] = None
+
+
+def _load_model() -> YOLO:
+    """
+    Load YOLO model with lazy loading and caching.
+    Downloads from HuggingFace if not found locally.
+    
+    Returns:
+        Loaded YOLO model instance
+    """
+    global _model, _model_path
+    
+    if _model is not None:
+        return _model
+    
+    logger.info("Loading YOLO damage classification model...")
+    
+    # Get the model directory (app/model/)
+    script_dir = Path(__file__).parent  # app/tools/
+    model_dir = script_dir.parent / "model"  # app/model/
+    model_file = model_dir / "car-damage.pt"
+    
+    # Load model (use local if available, otherwise download)
+    if not model_file.exists():
+        logger.info("Model file not found locally. Downloading from HuggingFace...")
+        try:
+            model_path = hf_hub_download(
+                repo_id="nezahatkorkmaz/car-damage-level-detection-yolov8",
+                filename="best.pt"
+            )
+            logger.info(f"Model downloaded: {model_path}")
+        except Exception as e:
+            logger.error(f"Failed to download model from HuggingFace: {e}")
+            raise
+    else:
+        model_path = str(model_file)
+        logger.info(f"Using local model: {model_path}")
+    
+    _model_path = model_path
+    
+    try:
+        _model = YOLO(model_path)
+        logger.info("Model loaded successfully")
+    except Exception as e:
+        logger.error(f"Failed to load YOLO model: {e}")
+        raise
+    
+    return _model
 
 
 def classify_damage(image_path: str) -> Dict[str, Any]:
     """
-    Classify damage severity and types from a vehicle image.
+    Classify damage severity and types from a vehicle image using YOLO model.
     
     Args:
         image_path: Path to the vehicle damage image
         
     Returns:
-        Dictionary with damage classification results
-        
-    Note:
-        This is a stub implementation. In production, integrate with:
-        - Computer vision model (e.g., YOLOv8, custom CNN)
-        - Cloud vision APIs (AWS Rekognition, Google Vision, Azure Computer Vision)
+        Dictionary with damage classification results:
+        - severity: "minor", "moderate", "severe", or "unknown"
+        - confidence: Confidence score (0.0 to 1.0)
+        - damage_types: List of damage types (derived from severity)
+        - location: Damage location (if detected)
+        - error: Error message if classification failed
     """
     logger.info(f"Classifying damage from image: {image_path}")
     
@@ -35,52 +95,152 @@ def classify_damage(image_path: str) -> Dict[str, Any]:
             "error": "Image file not found"
         }
     
-    # Mock classification (replace with actual model inference)
-    severities = ["minor", "moderate", "severe"]
-    damage_types_pool = ["dent", "scratch", "broken_glass", "bumper_damage", "paint_damage", "structural_damage"]
-    
-    severity = random.choice(severities)
-    num_damages = random.randint(1, 3)
-    damage_types = random.sample(damage_types_pool, num_damages)
-    confidence = random.uniform(0.7, 0.95)
-    
-    result = {
-        "severity": severity,
-        "confidence": round(confidence, 2),
-        "damage_types": damage_types,
-        "location": "rear"  # Mock: could be front, rear, side, etc.
-    }
-    
-    logger.info(f"Damage classification result: {result}")
-    
-    return result
+    try:
+        # Load model (lazy loading with caching)
+        model = _load_model()
+        
+        # Run inference
+        logger.debug(f"Running inference on: {image_path}")
+        results = model(image_path)
+        
+        if not results or len(results) == 0:
+            logger.warning("No results returned from model")
+            return {
+                "severity": "unknown",
+                "confidence": 0.0,
+                "damage_types": [],
+                "error": "No predictions available"
+            }
+        
+        result = results[0]
+        
+        # Initialize default values
+        severity = "unknown"
+        confidence = 0.0
+        damage_types = []
+        location = None
+        
+        # Check if this is a classification model (has probs) or detection model (has boxes)
+        if hasattr(result, 'probs') and result.probs is not None:
+            # Classification model - get top prediction
+            probs = result.probs
+            top5 = probs.top5
+            top5conf = probs.top5conf
+            
+            if len(top5) > 0 and len(top5conf) > 0:
+                cls_id = int(top5[0])
+                conf = float(top5conf[0])
+                severity = CLASS_NAMES.get(cls_id, "unknown").lower()
+                confidence = round(conf, 2)
+                
+                logger.info(f"Classification result: {severity} (confidence: {confidence})")
+        
+        elif hasattr(result, 'boxes') and result.boxes is not None:
+            # Detection model - get highest confidence detection
+            boxes = result.boxes
+            
+            if len(boxes) > 0:
+                # Get the detection with highest confidence
+                confidences = boxes.conf.tolist()
+                classes = boxes.cls.tolist()
+                
+                if confidences:
+                    max_conf_idx = confidences.index(max(confidences))
+                    cls_id = int(classes[max_conf_idx])
+                    conf = float(confidences[max_conf_idx])
+                    
+                    severity = CLASS_NAMES.get(cls_id, "unknown").lower()
+                    confidence = round(conf, 2)
+                    
+                    # Try to extract location from bounding boxes if available
+                    if hasattr(boxes, 'xyxy') and len(boxes.xyxy) > 0:
+                        # Simple location estimation based on box position
+                        box = boxes.xyxy[max_conf_idx].tolist()
+                        img_width = result.orig_shape[1] if hasattr(result, 'orig_shape') else None
+                        if img_width:
+                            box_center_x = (box[0] + box[2]) / 2
+                            if box_center_x < img_width / 3:
+                                location = "left"
+                            elif box_center_x > 2 * img_width / 3:
+                                location = "right"
+                            else:
+                                location = "center"
+                    
+                    logger.info(f"Detection result: {severity} (confidence: {confidence})")
+            else:
+                logger.warning("No detections found in image")
+        
+        else:
+            logger.warning("Model returned results but no predictions available")
+            return {
+                "severity": "unknown",
+                "confidence": 0.0,
+                "damage_types": [],
+                "error": "No predictions available from model"
+            }
+        
+        # Map severity to damage types (heuristic mapping)
+        damage_type_mapping = {
+            "minor": ["scratch", "paint_damage"],
+            "moderate": ["dent", "bumper_damage", "paint_damage"],
+            "severe": ["structural_damage", "broken_glass", "dent", "bumper_damage"]
+        }
+        damage_types = damage_type_mapping.get(severity, [])
+        
+        # Build result dictionary
+        result_dict = {
+            "severity": severity,
+            "confidence": confidence,
+            "damage_types": damage_types
+        }
+        
+        if location:
+            result_dict["location"] = location
+        
+        logger.info(f"Damage classification result: {result_dict}")
+        
+        return result_dict
+        
+    except Exception as e:
+        error_msg = f"Error during damage classification: {str(e)}"
+        logger.error(error_msg, exc_info=True)
+        return {
+            "severity": "unknown",
+            "confidence": 0.0,
+            "damage_types": [],
+            "error": error_msg
+        }
 
 
+def main():
+    """Main function to run damage classifier with predefined image."""
+    import json
+    
+    # Set up logging
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s'
+    )
+    
+    # Predefined image path (relative to this file)
+    script_dir = Path(__file__).parent
+    image_path = script_dir.parent / "model" / "car.jpeg"
+    
+    print(f"\n{'='*60}")
+    print(f"Vehicle Damage Classification")
+    print(f"{'='*60}")
+    print(f"Image: {image_path}")
+    print(f"{'='*60}\n")
+    
+    # Run classification
+    result = classify_damage(str(image_path))
+    
+    # Print results
+    print("Classification Results:")
+    print("-" * 60)
+    print(json.dumps(result, indent=2))
+    print("-" * 60)
 
-# # Using OpenAI GPT-4 Vision
-# from openai import OpenAI
-# from PIL import Image
-# import base64
 
-# def classify_damage(image_path: str):
-#     client = OpenAI()
-    
-#     # Encode image
-#     with open(image_path, "rb") as img:
-#         base64_image = base64.b64encode(img.read()).decode()
-    
-#     # Call GPT-4 Vision
-#     response = client.chat.completions.create(
-#         model="gpt-4-vision-preview",
-#         messages=[{
-#             "role": "user",
-#             "content": [
-#                 {"type": "text", "text": "Analyze this car damage. Classify severity (minor/moderate/severe) and identify damage types (dent, scratch, broken glass, etc.)."},
-#                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}}
-#             ]
-#         }]
-#     )
-    
-#     # Parse response
-#     result = parse_vision_response(response.choices[0].message.content)
-#     return result
+if __name__ == "__main__":
+    main()
