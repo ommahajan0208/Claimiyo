@@ -10,15 +10,19 @@ load_dotenv()
 PROJECT_ROOT = Path(__file__).parent.parent
 
 # LLM Configuration
-# Google Gemini (default)
+# OpenRouter (Primary)
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+# Google Gemini (Fallback)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 # OpenAI (optional)
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 # Model configuration
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-1.5-flash")  # Default: Gemini (use gemini-2.0-flash-exp, gemini-1.5-flash, or gemini-1.5-pro)
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").lower()  # "gemini" or "openai"
+LLM_MODEL = os.getenv("LLM_MODEL", "deepseek/deepseek-v3.2")  # Default: OpenRouter model
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openrouter").lower()  # "openrouter", "gemini", or "openai"
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.0"))
+LLM_REASONING_ENABLED = os.getenv("LLM_REASONING_ENABLED", "true").lower() == "true"  # Enable reasoning for OpenRouter
 
 # Database paths
 CLAIMS_DB_PATH = PROJECT_ROOT / os.getenv("CLAIMS_DB_PATH", "data/db/claims.json")

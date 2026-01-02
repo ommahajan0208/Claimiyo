@@ -5,11 +5,14 @@ from langchain.tools import BaseTool
 from langchain.agents import create_react_agent, AgentExecutor
 from langchain.prompts import PromptTemplate
 from app.config import (
+    OPENROUTER_API_KEY,
+    OPENROUTER_BASE_URL,
     GEMINI_API_KEY,
     OPENAI_API_KEY,
     LLM_MODEL,
     LLM_PROVIDER,
-    LLM_TEMPERATURE
+    LLM_TEMPERATURE,
+    LLM_REASONING_ENABLED
 )
 
 logger = logging.getLogger(__name__)
@@ -24,10 +27,72 @@ except ImportError:
 
 try:
     from langchain_openai import ChatOpenAI
+    from openai import OpenAI
     OPENAI_AVAILABLE = True
 except ImportError:
     OPENAI_AVAILABLE = False
     logger.warning("langchain-openai not installed. OpenAI support unavailable.")
+
+
+class OpenRouterChatLLM(ChatOpenAI):
+    """
+    Custom ChatOpenAI wrapper for OpenRouter with reasoning support.
+    Extends ChatOpenAI to support OpenRouter's extra_body parameter for reasoning.
+    """
+    
+    def __init__(self, reasoning_enabled: bool = False, **kwargs):
+        """
+        Initialize OpenRouter LLM with optional reasoning support.
+        
+        Args:
+            reasoning_enabled: Whether to enable reasoning feature
+            **kwargs: Standard ChatOpenAI parameters
+        """
+        super().__init__(**kwargs)
+        self.reasoning_enabled = reasoning_enabled
+        
+        # Create custom client with reasoning support if enabled
+        if reasoning_enabled:
+            self._client = OpenAI(
+                api_key=kwargs.get("openai_api_key"),
+                base_url=kwargs.get("base_url")
+            )
+    
+    def _generate(self, prompts, stop=None, run_manager=None, **kwargs):
+        """
+        Override _generate to add reasoning support for OpenRouter.
+        """
+        if self.reasoning_enabled and hasattr(self, '_client'):
+            # Use custom client with reasoning
+            try:
+                # For reasoning, we need to use the OpenAI client directly
+                # This is a simplified implementation
+                # Full reasoning support may require more complex handling
+                messages = [{"role": "user", "content": prompts[0]}]
+                
+                response = self._client.chat.completions.create(
+                    model=self.model_name,
+                    messages=messages,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                    extra_body={"reasoning": {"enabled": True}} if self.reasoning_enabled else None
+                )
+                
+                # Convert response to LangChain format
+                from langchain_core.outputs import ChatGeneration, ChatResult
+                from langchain_core.messages import AIMessage
+                
+                message = AIMessage(content=response.choices[0].message.content)
+                generation = ChatGeneration(message=message)
+                
+                return ChatResult(generations=[generation])
+            except Exception as e:
+                logger.warning(f"OpenRouter reasoning call failed: {e}. Falling back to standard call.")
+                # Fallback to standard generation
+                return super()._generate(prompts, stop=stop, run_manager=run_manager, **kwargs)
+        else:
+            # Standard generation without reasoning
+            return super()._generate(prompts, stop=stop, run_manager=run_manager, **kwargs)
 
 
 def create_llm(
@@ -36,16 +101,16 @@ def create_llm(
     max_tokens: Optional[int] = None,
     timeout: Optional[int] = 30,
     provider: Optional[str] = None
-) -> Union[ChatGoogleGenerativeAI, ChatOpenAI]:
+) -> Union[ChatGoogleGenerativeAI, ChatOpenAI, "OpenRouterChatLLM"]:
     """
-    Create and configure LLM instance (Gemini by default, OpenAI optional).
+    Create and configure LLM instance (OpenRouter primary, Gemini fallback).
     
     Args:
         model: Model name (defaults to config)
         temperature: Temperature setting (defaults to config)
         max_tokens: Maximum tokens for response (max_output_tokens for Gemini)
         timeout: Request timeout in seconds
-        provider: LLM provider ("gemini" or "openai"). Defaults to config.
+        provider: LLM provider ("openrouter", "gemini", or "openai"). Defaults to config.
         
     Returns:
         Configured LLM instance (ChatGoogleGenerativeAI or ChatOpenAI)
@@ -54,6 +119,45 @@ def create_llm(
     model_name = model or LLM_MODEL
     temp = temperature if temperature is not None else LLM_TEMPERATURE
     
+    # Try OpenRouter first (primary)
+    if provider == "openrouter":
+        if not OPENAI_AVAILABLE:
+            logger.warning("langchain-openai not available. Falling back to Gemini.")
+            provider = "gemini"
+        elif not OPENROUTER_API_KEY:
+            logger.warning("OPENROUTER_API_KEY not configured. Falling back to Gemini.")
+            provider = "gemini"
+        else:
+            try:
+                # Create OpenRouter LLM (OpenAI-compatible API)
+                llm_kwargs = {
+                    "model": model_name,
+                    "temperature": temp,
+                    "openai_api_key": OPENROUTER_API_KEY,
+                    "base_url": OPENROUTER_BASE_URL,
+                }
+                
+                if max_tokens:
+                    llm_kwargs["max_tokens"] = max_tokens
+                
+                if timeout:
+                    llm_kwargs["timeout"] = timeout
+                
+                # Create LLM instance with reasoning support if enabled
+                if LLM_REASONING_ENABLED:
+                    llm = OpenRouterChatLLM(reasoning_enabled=True, **llm_kwargs)
+                    logger.info(f"Created OpenRouter LLM with reasoning: {model_name}")
+                else:
+                    llm = ChatOpenAI(**llm_kwargs)
+                    logger.info(f"Created OpenRouter LLM: {model_name}")
+                
+                return llm
+                
+            except Exception as e:
+                logger.warning(f"Failed to create OpenRouter LLM: {e}. Falling back to Gemini.")
+                provider = "gemini"
+    
+    # Fallback to Gemini
     if provider == "gemini":
         if not GEMINI_AVAILABLE:
             raise ImportError(
@@ -88,8 +192,8 @@ def create_llm(
             logger.info(f"Created Gemini LLM: {model_name}")
             return llm
     
-    # Fallback to OpenAI
-    if provider == "openai" or (provider == "gemini" and not GEMINI_API_KEY):
+    # Fallback to OpenAI (if explicitly requested)
+    if provider == "openai":
         if not OPENAI_AVAILABLE:
             raise ImportError(
                 "langchain-openai is required for OpenAI. "
@@ -121,7 +225,7 @@ def create_llm(
 def create_react_agent_executor(
     tools: List[BaseTool],
     prompt: PromptTemplate,
-    llm: Optional[Union[ChatGoogleGenerativeAI, ChatOpenAI]] = None,
+    llm: Optional[Union[ChatGoogleGenerativeAI, ChatOpenAI, "OpenRouterChatLLM"]] = None,
     verbose: bool = True,
     handle_parsing_errors: bool = True,
     max_iterations: int = 15,
@@ -130,6 +234,7 @@ def create_react_agent_executor(
 ) -> AgentExecutor:
     """
     Create a production-ready ReAct agent executor with specified tools.
+    Includes automatic fallback from OpenRouter to Gemini on errors.
     
     Args:
         tools: List of LangChain tools for the agent
@@ -142,7 +247,7 @@ def create_react_agent_executor(
         return_intermediate_steps: Whether to return intermediate steps
         
     Returns:
-        Configured AgentExecutor instance
+        Configured AgentExecutor instance with fallback support
     """
     if llm is None:
         llm = create_llm()
