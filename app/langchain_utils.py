@@ -222,6 +222,62 @@ def create_llm(
     raise ValueError(f"Unsupported LLM provider: {provider}")
 
 
+def create_reviewer_llm(
+    model_name: str,
+    api_key: str,
+    base_url: Optional[str] = None,
+    temperature: Optional[float] = None,
+    max_tokens: Optional[int] = None,
+    timeout: Optional[int] = None
+) -> ChatOpenAI:
+    """
+    Create an LLM instance for reviewers/verifiers with a custom API key.
+    
+    This function creates an OpenRouter LLM instance using a specific API key,
+    which allows different reviewers/verifiers to use different OpenRouter accounts.
+    
+    Args:
+        model_name: OpenRouter model name (e.g., "deepseek/deepseek-v3.2")
+        api_key: OpenRouter API key to use
+        base_url: Base URL (defaults to OPENROUTER_BASE_URL)
+        temperature: Temperature setting (defaults to LLM_TEMPERATURE)
+        max_tokens: Maximum tokens for response
+        timeout: Request timeout in seconds
+        
+    Returns:
+        Configured ChatOpenAI instance for OpenRouter
+    """
+    if not OPENAI_AVAILABLE:
+        raise ImportError(
+            "langchain-openai is required for OpenRouter reviewers. "
+            "Install it with: pip install langchain-openai"
+        )
+    
+    if not api_key:
+        raise ValueError("API key is required for reviewer/verifier LLM")
+    
+    temp = temperature if temperature is not None else LLM_TEMPERATURE
+    base = base_url or OPENROUTER_BASE_URL
+    
+    llm_kwargs = {
+        "model": model_name,
+        "temperature": temp,
+        "openai_api_key": api_key,
+        "base_url": base,
+    }
+    
+    if max_tokens:
+        llm_kwargs["max_tokens"] = max_tokens
+    
+    if timeout:
+        llm_kwargs["timeout"] = timeout
+    
+    llm = ChatOpenAI(**llm_kwargs)
+    logger.info(f"Created reviewer/verifier LLM: {model_name}")
+    
+    return llm
+
+
 def create_react_agent_executor(
     tools: List[BaseTool],
     prompt: PromptTemplate,
