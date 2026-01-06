@@ -101,11 +101,6 @@ def execute(state: ClaimState) -> ClaimState:
                 f"{agent_output.get('parsing_error')}"
             )
         
-        if agent_output.get("requires_review"):
-            logger.info(
-                f"Claim {claim_id} requires manual review based on agent decision"
-            )
-        
         return state
         
     except Exception as e:

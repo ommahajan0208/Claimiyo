@@ -1,4 +1,5 @@
 """FastAPI application entry point."""
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import register_routes
@@ -8,11 +9,23 @@ from app.storage.json_store import initialize_databases
 # Setup logging
 setup_logging()
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan event handler for startup and shutdown."""
+    # Startup
+    initialize_databases()
+    yield
+    # Shutdown (if needed in future)
+    pass
+
+
 # Create FastAPI app
 app = FastAPI(
     title="Insurance Claims Processing API",
     description="AI-powered insurance claims assessment using LangGraph and LangChain",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # CORS middleware
@@ -23,12 +36,6 @@ app.add_middleware(
     allow_methods=["*"],  # Allows ALL HTTP methods from the browser
     allow_headers=["*"],   # Allow any custom header sent by the frontend
 )
-
-# Initialize databases on startup
-@app.on_event("startup")
-async def startup_event():
-    """Initialize storage on application startup."""
-    initialize_databases()
 
 # Register API routes
 register_routes(app)
