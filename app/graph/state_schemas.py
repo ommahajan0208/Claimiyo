@@ -37,6 +37,13 @@ class ClaimState(TypedDict, total=False):
     fraud_indicators: Optional[List[str]]
     coverage_valid: Optional[bool]
     
+    # Output validation layer
+    reviewer_1_output: Optional[Dict[str, Any]]
+    reviewer_2_output: Optional[Dict[str, Any]]
+    reviewer_3_output: Optional[Dict[str, Any]]
+    verifier_output: Optional[Dict[str, Any]]
+    final_judgment: Optional[str]  # 'agree' or 'disagree'
+    
     # Final decision
     final_decision: Optional[str]  # 'approved', 'rejected', 'needs_review'
     approved_amount: Optional[float]
