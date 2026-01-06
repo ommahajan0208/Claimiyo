@@ -126,6 +126,10 @@ def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]
     """
     Parse agent output and extract decision, reasoning, and other fields.
     
+    This function tries (in order):
+    1. To parse structured JSON from the output text
+    2. To fall back to a text-only response with a best-effort decision
+    
     Args:
         result: Agent executor result dictionary
         claim_id: Claim ID for logging
@@ -134,8 +138,6 @@ def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]
         Parsed agent output dictionary
     """
     output_text = result.get("output", "")
-    
-    # Try to extract JSON from the output
     json_data = _extract_json_from_text(output_text)
     
     if not json_data:
@@ -143,7 +145,6 @@ def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]
             f"Could not parse JSON from health agent output for claim {claim_id}. "
             f"Output preview: {output_text[:200]}"
         )
-        # Fallback: try to extract decision from text
         decision = _extract_decision_from_text(output_text)
         return {
             "decision": decision,
@@ -157,76 +158,89 @@ def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]
             "raw_output": output_text
         }
     
-    # Ensure decision is uppercase
+    # Normalize decision to uppercase
     if "decision" in json_data:
         json_data["decision"] = json_data["decision"].upper()
     
-    # Validate and set defaults
-    if "decision" not in json_data or json_data["decision"] not in ["APPROVE", "REJECT"]:
-        logger.warning(f"Invalid or missing decision in output for claim {claim_id}, defaulting to REJECT")
+    # Validate decision and set defaults
+    if json_data.get("decision") not in ["APPROVE", "REJECT"]:
+        logger.warning(
+            f"Invalid or missing decision in output for claim {claim_id}, defaulting to REJECT"
+        )
         json_data["decision"] = "REJECT"
         json_data["requires_review"] = True
     
-    if "estimated_amount" not in json_data:
-        json_data["estimated_amount"] = 0.0
-    
-    if "confidence_score" not in json_data:
-        json_data["confidence_score"] = 0.5
-    
-    if "key_factors" not in json_data:
-        json_data["key_factors"] = []
-    
-    if "medical_codes_valid" not in json_data:
-        json_data["medical_codes_valid"] = False
+    # Set default values for missing fields
+    json_data.setdefault("estimated_amount", 0.0)
+    json_data.setdefault("confidence_score", 0.5)
+    json_data.setdefault("key_factors", [])
+    json_data.setdefault("medical_codes_valid", False)
     
     return json_data
 
 
 def _extract_json_from_text(text: str) -> Optional[Dict[str, Any]]:
-    """Extract JSON object from text, handling various formats."""
+    """
+    Best‑effort extraction of a JSON object from a free‑form response.
+
+    The function is intentionally defensive – it tries several strategies and
+    returns None if none succeed. This handles cases where the model returns
+    JSON wrapped in markdown, explanatory text, or other formatting.
+
+    Args:
+        text: Raw text output from the agent
+
+    Returns:
+        Parsed JSON dictionary if found, None otherwise
+    """
     import re
-    
+
     if not text:
         return None
-    
-    # Try direct JSON parse first
+
+    stripped = text.strip()
+
+    # 1 Direct JSON – the model returned only a JSON object
     try:
-        return json.loads(text.strip())
-    except:
+        return json.loads(stripped)
+    except Exception:
         pass
-    
-    # Try to find JSON in code blocks
-    json_match = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', text, re.DOTALL)
-    if json_match:
+
+    # 2 JSON inside a fenced code block ```json { ... } ```
+    code_block_match = re.search(
+        r"```(?:json)?\s*(\{.*?\})\s*```", stripped, re.DOTALL
+    )
+    if code_block_match:
         try:
-            return json.loads(json_match.group(1))
-        except:
+            return json.loads(code_block_match.group(1))
+        except Exception:
             pass
-    
-    # Try to find JSON object in text
-    json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', text, re.DOTALL)
-    if json_match:
+
+    # 3 First JSON‑looking object in the text
+    object_match = re.search(
+        r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", stripped, re.DOTALL
+    )
+    if object_match:
         try:
-            return json.loads(json_match.group(0))
-        except:
+            return json.loads(object_match.group(0))
+        except Exception:
             pass
-    
-    # Try to extract just the JSON part if it starts with {
-    start_idx = text.find('{')
+
+    # 4 Fallback: walk from the first '{' to the matching '}' and try again
+    start_idx = stripped.find("{")
     if start_idx != -1:
-        # Find matching closing brace
         brace_count = 0
-        for i in range(start_idx, len(text)):
-            if text[i] == '{':
+        for i in range(start_idx, len(stripped)):
+            if stripped[i] == "{":
                 brace_count += 1
-            elif text[i] == '}':
+            elif stripped[i] == "}":
                 brace_count -= 1
                 if brace_count == 0:
                     try:
-                        return json.loads(text[start_idx:i+1])
-                    except:
+                        return json.loads(stripped[start_idx : i + 1])
+                    except Exception:
                         pass
-    
+
     return None
 
 

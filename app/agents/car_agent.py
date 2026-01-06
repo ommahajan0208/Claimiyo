@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 def run_car_agent(state: ClaimState) -> Dict[str, Any]:
     """
-    Run car insurance agent using LangChain ReAct pattern to assess vehicle damage claim.
+    Run car insurance agent using LangChain ReAct pattern to assess vehicle claim.
     
     The agent will:
     1. Use tools to classify damage, extract text, check policy, and estimate costs
@@ -124,26 +124,23 @@ Decision Criteria:
 
 def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]:
     """
-    Parse agent output and extract decision, reasoning, and other fields.
-    
-    Args:
-        result: Agent executor result dictionary
-        claim_id: Claim ID for logging
-        
-    Returns:
-        Parsed agent output dictionary
+    Parse agent output and normalize it into a consistent dictionary.
+
+    This function tries (in order):
+    1. To parse structured JSON from the output text
+    2. To fall back to a text-only response with a best-effort decision
     """
-    output_text = result.get("output", "")
-    
-    # Try to extract JSON from the output
+    output_text = result.get("output") or ""
+
+    # Best effort: try to recover a JSON object from the text
     json_data = _extract_json_from_text(output_text)
-    
+
     if not json_data:
+        # Completely unstructured output – keep everything as free‑form reasoning
         logger.warning(
             f"Could not parse JSON from car agent output for claim {claim_id}. "
             f"Output preview: {output_text[:200]}"
         )
-        # Fallback: try to extract decision from text
         decision = _extract_decision_from_text(output_text)
         return {
             "decision": decision,
@@ -153,76 +150,92 @@ def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]
             "key_factors": [],
             "requires_review": True,
             "parsing_error": "Could not parse structured output",
-            "raw_output": output_text
+            "raw_output": output_text,
         }
-    
-    # Ensure decision is uppercase
-    if "decision" in json_data:
+
+    # Normalize the structured payload so the rest of the system can rely on it
+    # -----------------------------------------------------------------------
+    # Decision: always present and always one of APPROVE / REJECT
+    if "decision" in json_data and isinstance(json_data["decision"], str):
         json_data["decision"] = json_data["decision"].upper()
-    
-    # Validate and set defaults
+
     if "decision" not in json_data or json_data["decision"] not in ["APPROVE", "REJECT"]:
-        logger.warning(f"Invalid or missing decision in output for claim {claim_id}, defaulting to REJECT")
+        logger.warning(
+            f"Invalid or missing decision in output for claim {claim_id}, "
+            "defaulting to REJECT and marking for review"
+        )
         json_data["decision"] = "REJECT"
         json_data["requires_review"] = True
-    
-    if "estimated_amount" not in json_data:
-        json_data["estimated_amount"] = 0.0
-    
-    if "confidence_score" not in json_data:
-        json_data["confidence_score"] = 0.5
-    
-    if "key_factors" not in json_data:
-        json_data["key_factors"] = []
-    
+
+    # Numeric fields with sensible defaults
+    json_data.setdefault("estimated_amount", 0.0)
+    json_data.setdefault("confidence_score", 0.5)
+
+    # Lists with sensible defaults
+    json_data.setdefault("key_factors", [])
+
     return json_data
 
 
 def _extract_json_from_text(text: str) -> Optional[Dict[str, Any]]:
-    """Extract JSON object from text, handling various formats."""
+    """
+    Best‑effort extraction of a JSON object from a free‑form response.
+
+    The function is intentionally defensive – it tries several strategies and
+    simply returns None if all of them fail.
+    """
     import re
-    
+
     if not text:
         return None
-    
-    # Try direct JSON parse first
+
+    stripped = text.strip()
+
+    # 1 Direct JSON – the model returned only a JSON object
     try:
-        return json.loads(text.strip())
-    except:
+        return json.loads(stripped)
+    except Exception:
         pass
-    
-    # Try to find JSON in code blocks
-    json_match = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', text, re.DOTALL)
-    if json_match:
+
+    # 2 JSON inside a fenced code block ```json { ... } ```
+    code_block_match = re.search(
+        r"```(?:json)?\s*(\{.*?\})\s*```", stripped, re.DOTALL
+    )
+    if code_block_match:
+        candidate = code_block_match.group(1)
         try:
-            return json.loads(json_match.group(1))
-        except:
+            return json.loads(candidate)
+        except Exception:
             pass
-    
-    # Try to find JSON object in text
-    json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', text, re.DOTALL)
-    if json_match:
+
+    # 3 First JSON‑looking object in the text
+    object_match = re.search(
+        r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", stripped, re.DOTALL
+    )
+    if object_match:
+        candidate = object_match.group(0)
         try:
-            return json.loads(json_match.group(0))
-        except:
+            return json.loads(candidate)
+        except Exception:
             pass
-    
-    # Try to extract just the JSON part if it starts with {
-    start_idx = text.find('{')
+
+    # 4 Fallback: walk from the first '{' to the matching '}' and try again
+    start_idx = stripped.find("{")
     if start_idx != -1:
-        # Find matching closing brace
         brace_count = 0
-        for i in range(start_idx, len(text)):
-            if text[i] == '{':
+        for i, ch in enumerate(stripped[start_idx:], start=start_idx):
+            if ch == "{":
                 brace_count += 1
-            elif text[i] == '}':
+            elif ch == "}":
                 brace_count -= 1
                 if brace_count == 0:
+                    candidate = stripped[start_idx : i + 1]
                     try:
-                        return json.loads(text[start_idx:i+1])
-                    except:
-                        pass
-    
+                        return json.loads(candidate)
+                    except Exception:
+                        break
+
+    # Nothing worked – let the caller fall back to text handling
     return None
 
 
@@ -305,62 +318,3 @@ def _create_error_response(error_msg: str, claim_id: str) -> Dict[str, Any]:
         "requires_review": True
     }
 
-
-
-
-# # PRODUCTION (Real LLM with ReAct):
-# from langchain.agents import create_react_agent, AgentExecutor
-# from langchain_openai import ChatOpenAI
-# from langchain.prompts import PromptTemplate
-# from langchain.tools import tool
-
-# # Define tools as LangChain tools
-# @tool
-# def classify_vehicle_damage(image_path: str) -> str:
-#     """Classifies vehicle damage severity from an image."""
-#     result = damage_classifier.classify_damage(image_path)
-#     return f"Severity: {result['severity']}, Types: {result['damage_types']}"
-
-# @tool
-# def get_repair_estimate(damage_info: dict) -> float:
-#     """Estimates repair costs based on damage assessment."""
-#     return estimate.estimate_cost(damage_info)
-
-# def run_car_agent(state):
-#     # Create LLM
-#     llm = ChatOpenAI(model="gpt-4", temperature=0)
-    
-#     # Define tools
-#     tools = [classify_vehicle_damage, get_repair_estimate, ...]
-    
-#     # Create prompt
-#     prompt = PromptTemplate.from_template("""
-#     You are a car insurance claims agent. Analyze this claim:
-    
-#     Policy: {policy_number}
-#     Description: {description}
-#     Image: {image_path}
-    
-#     Use available tools to:
-#     1. Assess damage severity
-#     2. Estimate repair costs
-#     3. Check policy coverage
-    
-#     Provide your reasoning and final estimate.
-#     """)
-    
-#     # Create ReAct agent
-#     agent = create_react_agent(llm, tools, prompt)
-#     executor = AgentExecutor(agent=agent, tools=tools)
-    
-#     # Run agent
-#     result = executor.invoke({
-#         "policy_number": state["policy_number"],
-#         "description": state["description"],
-#         "image_path": state["image_path"]
-#     })
-    
-#     return {
-#         "reasoning": result["output"],
-#         "estimated_amount": extract_amount_from_output(result["output"])
-#     }
