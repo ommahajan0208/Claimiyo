@@ -36,7 +36,6 @@ MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
 # API settings
 API_VERSION = os.getenv("API_VERSION", "v1")
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
 # Agent execution settings
 AGENT_MAX_ITERATIONS = int(os.getenv("AGENT_MAX_ITERATIONS", "15"))
@@ -48,9 +47,10 @@ AGENT_VERBOSE = os.getenv("AGENT_VERBOSE", "true").lower() == "true"
 # Error logging settings
 LOG_ERRORS_TO_FILE = os.getenv("LOG_ERRORS_TO_FILE", "false").lower() == "true"
 ERROR_LOG_PATH = PROJECT_ROOT / os.getenv("ERROR_LOG_PATH", "data/logs/errors.log")
+if LOG_ERRORS_TO_FILE:
+    ERROR_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
 # Ensure directories exist
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 CLAIMS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-if LOG_ERRORS_TO_FILE:
-    ERROR_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
