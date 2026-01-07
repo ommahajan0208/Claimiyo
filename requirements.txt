@@ -7,14 +7,12 @@ pydantic-settings==2.1.0
 
 # LangChain & LangGraph
 langchain==0.1.0
-langchain-openai==0.0.2  # Optional: for OpenAI support
-langchain-google-genai>=1.0.0  # Google Gemini support
+langchain-openai==0.0.2  # For OpenRouter fallback support
 langgraph==0.0.20
 langchain-community==0.0.10
 
 # AI/ML
-openai==1.7.2
-# anthropic==0.8.0  # Optional
+openai==1.7.2  # For OpenRouter fallback support
 ultralytics
 huggingface_hub
 torch

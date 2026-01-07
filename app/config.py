@@ -10,36 +10,35 @@ load_dotenv()
 PROJECT_ROOT = Path(__file__).parent.parent
 
 # LLM Configuration
-# OpenRouter (Primary)
+# HuggingFace (Primary)
+HUGGINGFACE_API_KEY = os.getenv("HUGGINGFACE_API_KEY", "")
+# OpenRouter (Fallback)
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-# Google Gemini (Fallback)
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-# OpenAI (optional)
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-# HuggingFace (for AI image detection)
-HUGGINGFACE_API_KEY = os.getenv("HUGGINGFACE_API_KEY", "")
+
 # Model configuration
-LLM_MODEL = os.getenv("LLM_MODEL", "deepseek/deepseek-v3.2")  # Default: OpenRouter model
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openrouter").lower()  # "openrouter", "gemini", or "openai"
+LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")  # Default: HuggingFace model
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "huggingface").lower()  # "huggingface" or "openrouter"
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.0"))
-LLM_REASONING_ENABLED = os.getenv("LLM_REASONING_ENABLED", "true").lower() == "true"  # Enable reasoning for OpenRouter
 
 # Output Validation Layer Configuration
-# Reviewer Models (different OpenRouter models)
-REVIEWER_1_MODEL = os.getenv("REVIEWER_1_MODEL", "deepseek/deepseek-v3.2")
-REVIEWER_2_MODEL = os.getenv("REVIEWER_2_MODEL", "anthropic/claude-3.5-sonnet")
-REVIEWER_3_MODEL = os.getenv("REVIEWER_3_MODEL", "openai/gpt-4o")
+# Reviewer Models (all default to HuggingFace model)
+REVIEWER_1_MODEL = os.getenv("REVIEWER_1_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")
+REVIEWER_2_MODEL = os.getenv("REVIEWER_2_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")
+REVIEWER_3_MODEL = os.getenv("REVIEWER_3_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")
 
-# Reviewer API Keys (defaults to main OPENROUTER_API_KEY if not set)
-REVIEWER_1_API_KEY = os.getenv("REVIEWER_1_API_KEY", OPENROUTER_API_KEY)
-REVIEWER_2_API_KEY = os.getenv("REVIEWER_2_API_KEY", OPENROUTER_API_KEY)
-REVIEWER_3_API_KEY = os.getenv("REVIEWER_3_API_KEY", OPENROUTER_API_KEY)
+# Reviewer API Keys (defaults to main HUGGINGFACE_API_KEY if not set, falls back to OpenRouter if HF fails)
+REVIEWER_1_API_KEY = os.getenv("REVIEWER_1_API_KEY", HUGGINGFACE_API_KEY)
+REVIEWER_1_FALLBACK_API_KEY = os.getenv("REVIEWER_1_FALLBACK_API_KEY", OPENROUTER_API_KEY)
+REVIEWER_2_API_KEY = os.getenv("REVIEWER_2_API_KEY", HUGGINGFACE_API_KEY)
+REVIEWER_2_FALLBACK_API_KEY = os.getenv("REVIEWER_2_FALLBACK_API_KEY", OPENROUTER_API_KEY)
+REVIEWER_3_API_KEY = os.getenv("REVIEWER_3_API_KEY", HUGGINGFACE_API_KEY)
+REVIEWER_3_FALLBACK_API_KEY = os.getenv("REVIEWER_3_FALLBACK_API_KEY", OPENROUTER_API_KEY)
 
 # Verifier Configuration
-VERIFIER_MODEL = os.getenv("VERIFIER_MODEL", "deepseek/deepseek-v3.2")
-VERIFIER_API_KEY = os.getenv("VERIFIER_API_KEY", OPENROUTER_API_KEY)
+VERIFIER_MODEL = os.getenv("VERIFIER_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")
+VERIFIER_API_KEY = os.getenv("VERIFIER_API_KEY", HUGGINGFACE_API_KEY)
+VERIFIER_FALLBACK_API_KEY = os.getenv("VERIFIER_FALLBACK_API_KEY", OPENROUTER_API_KEY)
 
 # Reviewer/Verifier Timeouts
 REVIEWER_TIMEOUT = int(os.getenv("REVIEWER_TIMEOUT", "60"))  # seconds

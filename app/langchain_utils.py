@@ -4,95 +4,148 @@ from typing import List, Optional, Any, Dict, Union
 from langchain.tools import BaseTool
 from langchain.agents import create_react_agent, AgentExecutor
 from langchain.prompts import PromptTemplate
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from app.config import (
     OPENROUTER_API_KEY,
     OPENROUTER_BASE_URL,
-    GEMINI_API_KEY,
-    OPENAI_API_KEY,
+    HUGGINGFACE_API_KEY,
     LLM_MODEL,
     LLM_PROVIDER,
-    LLM_TEMPERATURE,
-    LLM_REASONING_ENABLED
+    LLM_TEMPERATURE
 )
 
 logger = logging.getLogger(__name__)
 
-# Import LLM classes based on provider
+# Import HuggingFace InferenceClient
 try:
-    from langchain_google_genai import ChatGoogleGenerativeAI
-    GEMINI_AVAILABLE = True
+    from huggingface_hub import InferenceClient
+    HUGGINGFACE_AVAILABLE = True
 except ImportError:
-    GEMINI_AVAILABLE = False
-    logger.warning("langchain-google-genai not installed. Gemini support unavailable.")
+    HUGGINGFACE_AVAILABLE = False
+    logger.warning("huggingface_hub not installed. HuggingFace support unavailable.")
 
+# Import OpenRouter/OpenAI for fallback
 try:
     from langchain_openai import ChatOpenAI
-    from openai import OpenAI
     OPENAI_AVAILABLE = True
 except ImportError:
     OPENAI_AVAILABLE = False
-    logger.warning("langchain-openai not installed. OpenAI support unavailable.")
+    logger.warning("langchain-openai not installed. OpenRouter fallback unavailable.")
 
 
-class OpenRouterChatLLM(ChatOpenAI):
+class HuggingFaceChatLLM(BaseChatModel):
     """
-    Custom ChatOpenAI wrapper for OpenRouter with reasoning support.
-    Extends ChatOpenAI to support OpenRouter's extra_body parameter for reasoning.
+    Custom LangChain LLM wrapper for HuggingFace InferenceClient.
+    Extends BaseChatModel to support HuggingFace's chat completions API.
     """
     
-    def __init__(self, reasoning_enabled: bool = False, **kwargs):
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        temperature: float = 0.0,
+        max_tokens: Optional[int] = None,
+        timeout: Optional[int] = None,
+        **kwargs
+    ):
         """
-        Initialize OpenRouter LLM with optional reasoning support.
+        Initialize HuggingFace LLM.
         
         Args:
-            reasoning_enabled: Whether to enable reasoning feature
-            **kwargs: Standard ChatOpenAI parameters
+            model: Model name (e.g., "deepseek-ai/DeepSeek-V3.2:novita")
+            api_key: HuggingFace API key
+            temperature: Temperature setting
+            max_tokens: Maximum tokens for response
+            timeout: Request timeout in seconds
         """
         super().__init__(**kwargs)
-        self.reasoning_enabled = reasoning_enabled
+        self.model = model
+        self.api_key = api_key
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.timeout = timeout
+        self._client: Optional[InferenceClient] = None
         
-        # Create custom client with reasoning support if enabled
-        if reasoning_enabled:
-            self._client = OpenAI(
-                api_key=kwargs.get("openai_api_key"),
-                base_url=kwargs.get("base_url")
-            )
-    
-    def _generate(self, prompts, stop=None, run_manager=None, **kwargs):
-        """
-        Override _generate to add reasoning support for OpenRouter.
-        """
-        if self.reasoning_enabled and hasattr(self, '_client'):
-            # Use custom client with reasoning
+        # Initialize client
+        if HUGGINGFACE_AVAILABLE and api_key:
             try:
-                # For reasoning, we need to use the OpenAI client directly
-                # This is a simplified implementation
-                # Full reasoning support may require more complex handling
-                messages = [{"role": "user", "content": prompts[0]}]
-                
-                response = self._client.chat.completions.create(
-                    model=self.model_name,
-                    messages=messages,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                    extra_body={"reasoning": {"enabled": True}} if self.reasoning_enabled else None
-                )
-                
-                # Convert response to LangChain format
-                from langchain_core.outputs import ChatGeneration, ChatResult
-                from langchain_core.messages import AIMessage
-                
-                message = AIMessage(content=response.choices[0].message.content)
-                generation = ChatGeneration(message=message)
-                
-                return ChatResult(generations=[generation])
+                self._client = InferenceClient(api_key=api_key)
             except Exception as e:
-                logger.warning(f"OpenRouter reasoning call failed: {e}. Falling back to standard call.")
-                # Fallback to standard generation
-                return super()._generate(prompts, stop=stop, run_manager=run_manager, **kwargs)
+                logger.warning(f"Failed to initialize HuggingFace client: {e}")
+                self._client = None
         else:
-            # Standard generation without reasoning
-            return super()._generate(prompts, stop=stop, run_manager=run_manager, **kwargs)
+            self._client = None
+    
+    @property
+    def _llm_type(self) -> str:
+        """Return type of LLM."""
+        return "huggingface"
+    
+    def _generate(
+        self,
+        messages: List[BaseMessage],
+        stop: Optional[List[str]] = None,
+        run_manager: Optional[Any] = None,
+        **kwargs: Any
+    ) -> ChatResult:
+        """
+        Generate chat response from HuggingFace.
+        
+        Args:
+            messages: List of LangChain messages
+            stop: Optional list of stop sequences
+            run_manager: Optional run manager
+            **kwargs: Additional arguments
+            
+        Returns:
+            ChatResult with generated message
+        """
+        if not self._client:
+            raise ValueError("HuggingFace client not initialized. Check API key.")
+        
+        # Convert LangChain messages to HuggingFace format
+        hf_messages = []
+        for msg in messages:
+            if isinstance(msg, HumanMessage):
+                hf_messages.append({"role": "user", "content": msg.content})
+            elif isinstance(msg, AIMessage):
+                hf_messages.append({"role": "assistant", "content": msg.content})
+            else:
+                # Default to user role for other message types
+                hf_messages.append({"role": "user", "content": str(msg.content)})
+        
+        # Prepare parameters
+        params = {
+            "model": self.model,
+            "messages": hf_messages,
+            "temperature": self.temperature,
+        }
+        
+        if self.max_tokens:
+            params["max_tokens"] = self.max_tokens
+        
+        try:
+            # Call HuggingFace API
+            completion = self._client.chat.completions.create(**params)
+            
+            # Extract response
+            response_content = completion.choices[0].message.content
+            
+            # Create LangChain message and result
+            message = AIMessage(content=response_content)
+            generation = ChatGeneration(message=message)
+            
+            return ChatResult(generations=[generation])
+            
+        except Exception as e:
+            logger.error(f"HuggingFace API call failed: {e}")
+            raise
+    
+    def _stream(self, messages: List[BaseMessage], stop: Optional[List[str]] = None, run_manager: Optional[Any] = None, **kwargs: Any):
+        """Streaming not implemented yet."""
+        raise NotImplementedError("Streaming not supported for HuggingFaceChatLLM")
 
 
 def create_llm(
@@ -101,168 +154,162 @@ def create_llm(
     max_tokens: Optional[int] = None,
     timeout: Optional[int] = 30,
     provider: Optional[str] = None
-) -> Union[ChatGoogleGenerativeAI, ChatOpenAI, "OpenRouterChatLLM"]:
+) -> Union["HuggingFaceChatLLM", ChatOpenAI]:
     """
-    Create and configure LLM instance (OpenRouter primary, Gemini fallback).
+    Create and configure LLM instance (HuggingFace primary, OpenRouter fallback).
     
     Args:
         model: Model name (defaults to config)
         temperature: Temperature setting (defaults to config)
-        max_tokens: Maximum tokens for response (max_output_tokens for Gemini)
+        max_tokens: Maximum tokens for response
         timeout: Request timeout in seconds
-        provider: LLM provider ("openrouter", "gemini", or "openai"). Defaults to config.
+        provider: LLM provider ("huggingface" or "openrouter"). Defaults to config.
         
     Returns:
-        Configured LLM instance (ChatGoogleGenerativeAI or ChatOpenAI)
+        Configured LLM instance (HuggingFaceChatLLM or ChatOpenAI for OpenRouter)
     """
     provider = provider or LLM_PROVIDER
     model_name = model or LLM_MODEL
     temp = temperature if temperature is not None else LLM_TEMPERATURE
     
-    # Try OpenRouter first (primary)
-    if provider == "openrouter":
-        if not OPENAI_AVAILABLE:
-            logger.warning("langchain-openai not available. Falling back to Gemini.")
-            provider = "gemini"
-        elif not OPENROUTER_API_KEY:
-            logger.warning("OPENROUTER_API_KEY not configured. Falling back to Gemini.")
-            provider = "gemini"
+    # Try HuggingFace first (primary)
+    if provider == "huggingface":
+        if not HUGGINGFACE_AVAILABLE:
+            logger.warning("huggingface_hub not available. Falling back to OpenRouter.")
+            provider = "openrouter"
+        elif not HUGGINGFACE_API_KEY:
+            logger.warning("HUGGINGFACE_API_KEY not configured. Falling back to OpenRouter.")
+            provider = "openrouter"
         else:
             try:
-                # Create OpenRouter LLM (OpenAI-compatible API)
-                llm_kwargs = {
-                    "model": model_name,
-                    "temperature": temp,
-                    "openai_api_key": OPENROUTER_API_KEY,
-                    "base_url": OPENROUTER_BASE_URL,
-                }
-                
-                if max_tokens:
-                    llm_kwargs["max_tokens"] = max_tokens
-                
-                if timeout:
-                    llm_kwargs["timeout"] = timeout
-                
-                # Create LLM instance with reasoning support if enabled
-                if LLM_REASONING_ENABLED:
-                    llm = OpenRouterChatLLM(reasoning_enabled=True, **llm_kwargs)
-                    logger.info(f"Created OpenRouter LLM with reasoning: {model_name}")
-                else:
-                    llm = ChatOpenAI(**llm_kwargs)
-                    logger.info(f"Created OpenRouter LLM: {model_name}")
-                
+                # Create HuggingFace LLM
+                llm = HuggingFaceChatLLM(
+                    model=model_name,
+                    api_key=HUGGINGFACE_API_KEY,
+                    temperature=temp,
+                    max_tokens=max_tokens,
+                    timeout=timeout
+                )
+                logger.info(f"Created HuggingFace LLM: {model_name}")
                 return llm
                 
             except Exception as e:
-                logger.warning(f"Failed to create OpenRouter LLM: {e}. Falling back to Gemini.")
-                provider = "gemini"
+                logger.warning(f"Failed to create HuggingFace LLM: {e}. Falling back to OpenRouter.")
+                provider = "openrouter"
     
-    # Fallback to Gemini
-    if provider == "gemini":
-        if not GEMINI_AVAILABLE:
+    # Fallback to OpenRouter
+    if provider == "openrouter":
+        if not OPENAI_AVAILABLE:
             raise ImportError(
-                "langchain-google-genai is required for Gemini. "
-                "Install it with: pip install langchain-google-genai"
+                "langchain-openai is required for OpenRouter fallback. "
+                "Install it with: pip install langchain-openai"
             )
         
-        if not GEMINI_API_KEY:
-            logger.warning("GEMINI_API_KEY not configured. Falling back to OpenAI if available.")
-            if OPENAI_AVAILABLE and OPENAI_API_KEY:
-                logger.info("Using OpenAI as fallback")
-                provider = "openai"
-            else:
-                raise ValueError("GEMINI_API_KEY is required when using Gemini provider")
+        if not OPENROUTER_API_KEY:
+            raise ValueError(
+                "OPENROUTER_API_KEY is required when using OpenRouter provider. "
+                "HuggingFace failed and no OpenRouter fallback available."
+            )
         
-        if provider == "gemini":
-            # Create Gemini LLM
+        try:
+            # Create OpenRouter LLM (OpenAI-compatible API)
             llm_kwargs = {
                 "model": model_name,
                 "temperature": temp,
-                "google_api_key": GEMINI_API_KEY,
+                "openai_api_key": OPENROUTER_API_KEY,
+                "base_url": OPENROUTER_BASE_URL,
             }
             
-            # Gemini uses max_output_tokens instead of max_tokens
             if max_tokens:
-                llm_kwargs["max_output_tokens"] = max_tokens
+                llm_kwargs["max_tokens"] = max_tokens
             
             if timeout:
                 llm_kwargs["timeout"] = timeout
             
-            llm = ChatGoogleGenerativeAI(**llm_kwargs)
-            logger.info(f"Created Gemini LLM: {model_name}")
+            llm = ChatOpenAI(**llm_kwargs)
+            logger.info(f"Created OpenRouter LLM (fallback): {model_name}")
             return llm
-    
-    # Fallback to OpenAI (if explicitly requested)
-    if provider == "openai":
-        if not OPENAI_AVAILABLE:
-            raise ImportError(
-                "langchain-openai is required for OpenAI. "
-                "Install it with: pip install langchain-openai"
+            
+        except Exception as e:
+            logger.error(f"Failed to create OpenRouter LLM: {e}")
+            raise ValueError(
+                f"Both HuggingFace and OpenRouter failed. "
+                f"HuggingFace error: {str(e) if 'HuggingFace' in str(e) else 'Unknown'}, "
+                f"OpenRouter error: {e}"
             )
-        
-        if not OPENAI_API_KEY:
-            raise ValueError("OPENAI_API_KEY is required when using OpenAI provider")
-        
-        llm_kwargs = {
-            "model": model_name,
-            "temperature": temp,
-            "openai_api_key": OPENAI_API_KEY,
-        }
-        
-        if max_tokens:
-            llm_kwargs["max_tokens"] = max_tokens
-        
-        if timeout:
-            llm_kwargs["timeout"] = timeout
-        
-        llm = ChatOpenAI(**llm_kwargs)
-        logger.info(f"Created OpenAI LLM: {model_name}")
-        return llm
     
-    raise ValueError(f"Unsupported LLM provider: {provider}")
+    raise ValueError(f"Unsupported LLM provider: {provider}. Use 'huggingface' or 'openrouter'.")
 
 
 def create_reviewer_llm(
     model_name: str,
     api_key: str,
+    fallback_api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     temperature: Optional[float] = None,
     max_tokens: Optional[int] = None,
     timeout: Optional[int] = None
-) -> ChatOpenAI:
+) -> Union["HuggingFaceChatLLM", ChatOpenAI]:
     """
-    Create an LLM instance for reviewers/verifiers with a custom API key.
+    Create an LLM instance for reviewers/verifiers with HuggingFace primary and OpenRouter fallback.
     
-    This function creates an OpenRouter LLM instance using a specific API key,
-    which allows different reviewers/verifiers to use different OpenRouter accounts.
+    This function creates a HuggingFace LLM instance using a specific API key,
+    with automatic fallback to OpenRouter if HuggingFace fails.
     
     Args:
-        model_name: OpenRouter model name (e.g., "deepseek/deepseek-v3.2")
-        api_key: OpenRouter API key to use
-        base_url: Base URL (defaults to OPENROUTER_BASE_URL)
+        model_name: Model name (e.g., "deepseek-ai/DeepSeek-V3.2:novita" for HF, or OpenRouter model)
+        api_key: HuggingFace API key to use (primary)
+        fallback_api_key: OpenRouter API key for fallback (optional, defaults to OPENROUTER_API_KEY)
+        base_url: Base URL for OpenRouter (defaults to OPENROUTER_BASE_URL)
         temperature: Temperature setting (defaults to LLM_TEMPERATURE)
         max_tokens: Maximum tokens for response
         timeout: Request timeout in seconds
         
     Returns:
-        Configured ChatOpenAI instance for OpenRouter
+        Configured LLM instance (HuggingFaceChatLLM or ChatOpenAI for OpenRouter fallback)
     """
-    if not OPENAI_AVAILABLE:
-        raise ImportError(
-            "langchain-openai is required for OpenRouter reviewers. "
-            "Install it with: pip install langchain-openai"
-        )
-    
     if not api_key:
         raise ValueError("API key is required for reviewer/verifier LLM")
     
     temp = temperature if temperature is not None else LLM_TEMPERATURE
+    
+    # Try HuggingFace first (primary)
+    if HUGGINGFACE_AVAILABLE and api_key:
+        try:
+            llm = HuggingFaceChatLLM(
+                model=model_name,
+                api_key=api_key,
+                temperature=temp,
+                max_tokens=max_tokens,
+                timeout=timeout
+            )
+            logger.info(f"Created reviewer/verifier HuggingFace LLM: {model_name}")
+            return llm
+            
+        except Exception as e:
+            logger.warning(f"Failed to create HuggingFace reviewer LLM: {e}. Falling back to OpenRouter.")
+            # Fall through to OpenRouter fallback
+    
+    # Fallback to OpenRouter
+    if not OPENAI_AVAILABLE:
+        raise ImportError(
+            "langchain-openai is required for OpenRouter fallback. "
+            "Install it with: pip install langchain-openai"
+        )
+    
+    fallback_key = fallback_api_key or OPENROUTER_API_KEY
+    if not fallback_key:
+        raise ValueError(
+            "OpenRouter fallback API key is required when HuggingFace fails. "
+            "Provide fallback_api_key or set OPENROUTER_API_KEY."
+        )
+    
     base = base_url or OPENROUTER_BASE_URL
     
     llm_kwargs = {
         "model": model_name,
         "temperature": temp,
-        "openai_api_key": api_key,
+        "openai_api_key": fallback_key,
         "base_url": base,
     }
     
@@ -273,7 +320,7 @@ def create_reviewer_llm(
         llm_kwargs["timeout"] = timeout
     
     llm = ChatOpenAI(**llm_kwargs)
-    logger.info(f"Created reviewer/verifier LLM: {model_name}")
+    logger.info(f"Created reviewer/verifier OpenRouter LLM (fallback): {model_name}")
     
     return llm
 
@@ -281,7 +328,7 @@ def create_reviewer_llm(
 def create_react_agent_executor(
     tools: List[BaseTool],
     prompt: PromptTemplate,
-    llm: Optional[Union[ChatGoogleGenerativeAI, ChatOpenAI, "OpenRouterChatLLM"]] = None,
+    llm: Optional[Union["HuggingFaceChatLLM", ChatOpenAI]] = None,
     verbose: bool = True,
     handle_parsing_errors: bool = True,
     max_iterations: int = 15,
@@ -290,7 +337,7 @@ def create_react_agent_executor(
 ) -> AgentExecutor:
     """
     Create a production-ready ReAct agent executor with specified tools.
-    Includes automatic fallback from OpenRouter to Gemini on errors.
+    Includes automatic fallback from HuggingFace to OpenRouter on errors.
     
     Args:
         tools: List of LangChain tools for the agent

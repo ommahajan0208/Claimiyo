@@ -12,10 +12,14 @@ from app.config import (
     REVIEWER_2_MODEL,
     REVIEWER_3_MODEL,
     REVIEWER_1_API_KEY,
+    REVIEWER_1_FALLBACK_API_KEY,
     REVIEWER_2_API_KEY,
+    REVIEWER_2_FALLBACK_API_KEY,
     REVIEWER_3_API_KEY,
+    REVIEWER_3_FALLBACK_API_KEY,
     VERIFIER_MODEL,
     VERIFIER_API_KEY,
+    VERIFIER_FALLBACK_API_KEY,
     REVIEWER_TIMEOUT,
     VERIFIER_TIMEOUT,
     AGENT_MAX_TOKENS
@@ -127,10 +131,11 @@ def _run_reviewers_parallel(state: ClaimState) -> Tuple[Dict[str, Any], Dict[str
     # Get reviewer prompt
     reviewer_prompt = get_reviewer_prompt()
     
-    # Create reviewer LLMs
+    # Create reviewer LLMs (HuggingFace primary, OpenRouter fallback)
     reviewer_1_llm = create_reviewer_llm(
         model_name=REVIEWER_1_MODEL,
         api_key=REVIEWER_1_API_KEY,
+        fallback_api_key=REVIEWER_1_FALLBACK_API_KEY,
         temperature=0.0,
         max_tokens=AGENT_MAX_TOKENS,
         timeout=REVIEWER_TIMEOUT
@@ -139,6 +144,7 @@ def _run_reviewers_parallel(state: ClaimState) -> Tuple[Dict[str, Any], Dict[str
     reviewer_2_llm = create_reviewer_llm(
         model_name=REVIEWER_2_MODEL,
         api_key=REVIEWER_2_API_KEY,
+        fallback_api_key=REVIEWER_2_FALLBACK_API_KEY,
         temperature=0.0,
         max_tokens=AGENT_MAX_TOKENS,
         timeout=REVIEWER_TIMEOUT
@@ -147,6 +153,7 @@ def _run_reviewers_parallel(state: ClaimState) -> Tuple[Dict[str, Any], Dict[str
     reviewer_3_llm = create_reviewer_llm(
         model_name=REVIEWER_3_MODEL,
         api_key=REVIEWER_3_API_KEY,
+        fallback_api_key=REVIEWER_3_FALLBACK_API_KEY,
         temperature=0.0,
         max_tokens=AGENT_MAX_TOKENS,
         timeout=REVIEWER_TIMEOUT
@@ -278,10 +285,11 @@ def _run_verifier(state: ClaimState, reviewer_outputs: Tuple[Dict, Dict, Dict]) 
         reviewer_2_str = json.dumps(reviewer_outputs[1], indent=2)
         reviewer_3_str = json.dumps(reviewer_outputs[2], indent=2)
         
-        # Create verifier LLM
+        # Create verifier LLM (HuggingFace primary, OpenRouter fallback)
         verifier_llm = create_reviewer_llm(
             model_name=VERIFIER_MODEL,
             api_key=VERIFIER_API_KEY,
+            fallback_api_key=VERIFIER_FALLBACK_API_KEY,
             temperature=0.0,
             max_tokens=AGENT_MAX_TOKENS,
             timeout=VERIFIER_TIMEOUT
