@@ -18,6 +18,8 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 # OpenAI (optional)
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+# HuggingFace (for AI image detection)
+HUGGINGFACE_API_KEY = os.getenv("HUGGINGFACE_API_KEY", "")
 # Model configuration
 LLM_MODEL = os.getenv("LLM_MODEL", "deepseek/deepseek-v3.2")  # Default: OpenRouter model
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openrouter").lower()  # "openrouter", "gemini", or "openai"

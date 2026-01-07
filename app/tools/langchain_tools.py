@@ -9,7 +9,8 @@ from app.tools import (
     policy_lookup,
     estimate,
     medical_code_extractor,
-    fraud_detector
+    fraud_detector,
+    ai_image_detector
 )
 from app.graph.state_schemas import ClaimState
 
@@ -249,11 +250,48 @@ def check_fraud_indicators(state_json: str) -> str:
         })
 
 
+@tool
+def detect_ai_generated_image(image_path: str) -> str:
+    """
+    Detect if an image is AI-generated or human-made.
+    
+    Use this tool when you need to verify if an uploaded image is AI-generated,
+    which could indicate potential fraud or manipulation. The tool uses a
+    specialized AI detection model to analyze the image.
+    
+    Args:
+        image_path: Path to the image file to analyze
+        
+    Returns:
+        JSON string with AI detection results including:
+        - is_ai_generated: True if image is AI-generated, False if human-made
+        - confidence: Confidence score (0.0 to 1.0) for the prediction
+        - artificial_score: Score for 'artificial' label (0.0 to 1.0)
+        - human_score: Score for 'human' label (0.0 to 1.0)
+        - prediction: "artificial" or "human"
+    """
+    try:
+        logger.info(f"Tool called: detect_ai_generated_image with image_path={image_path}")
+        result = ai_image_detector.detect_ai_image(image_path)
+        return json.dumps(result, indent=2)
+    except Exception as e:
+        logger.error(f"Error in detect_ai_generated_image: {e}", exc_info=True)
+        return json.dumps({
+            "error": str(e),
+            "is_ai_generated": False,
+            "confidence": 0.0,
+            "artificial_score": 0.0,
+            "human_score": 0.0,
+            "prediction": "unknown"
+        })
+
+
 def get_car_agent_tools() -> List:
     """Get list of LangChain tools for car insurance agent."""
     return [
         classify_vehicle_damage,
         extract_text_from_image,
+        detect_ai_generated_image,
         get_policy_information,
         estimate_repair_cost
     ]
@@ -263,6 +301,8 @@ def get_health_agent_tools() -> List:
     """Get list of LangChain tools for health insurance agent."""
     return [
         extract_medical_codes,
+        extract_text_from_image,
+        detect_ai_generated_image,
         get_policy_information,
         estimate_repair_cost,
         check_fraud_indicators
