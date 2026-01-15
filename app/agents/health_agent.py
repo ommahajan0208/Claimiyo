@@ -71,17 +71,26 @@ def run_health_agent(state: ClaimState) -> Dict[str, Any]:
         # Prepare input for the agent as a formatted string
         claim_data = state.get("claim_data", {})
         claim_data_str = json.dumps(claim_data, indent=2)
+        
+        # Build image paths string for the agent
+        document_images = state.get("document_images", [])
+        document_images_str = "\n".join([f"  - {img}" for img in document_images]) if document_images else "None"
+        
         input_text = f"""Policy Number: {state.get('policy_number', '')}
 Description: {state.get('description', '')}
+Document Images (from PDFs - medical records, prescriptions, etc.):
+{document_images_str}
 Claim Data:
 {claim_data_str}
 
 Your analysis process should:
 1. Extract and validate medical codes (ICD and CPT) using extract_medical_codes
-2. Retrieve policy information using get_policy_information
-3. Estimate approved amount using estimate_repair_cost
-4. Check for fraud indicators using check_fraud_indicators (if needed)
-5. Analyze all information and make a decision
+2. Extract any text from document images using extract_text_from_image (for medical documents)
+3. Check if document images are AI-generated using detect_ai_generated_image
+4. Retrieve policy information using get_policy_information
+5. Estimate approved amount using estimate_repair_cost
+6. Check for fraud indicators using check_fraud_indicators (if needed)
+7. Analyze all information and make a decision
 
 Decision Criteria:
 - APPROVE if: treatment is medically necessary, codes are valid, within policy coverage, amounts are reasonable

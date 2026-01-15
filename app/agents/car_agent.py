@@ -70,18 +70,35 @@ def run_car_agent(state: ClaimState) -> Dict[str, Any]:
         
         # Prepare input for the agent as a formatted string
         claim_data_str = json.dumps(state.get("claim_data", {}), indent=2)
+        
+        # Build image paths string for the agent
+        damage_images = state.get("damage_images", [])
+        document_images = state.get("document_images", [])
+        
+        # For backwards compatibility, also check image_path
+        image_path_legacy = state.get("image_path")
+        if image_path_legacy and not damage_images:
+            damage_images = [image_path_legacy]
+        
+        damage_images_str = "\n".join([f"  - {img}" for img in damage_images]) if damage_images else "None"
+        document_images_str = "\n".join([f"  - {img}" for img in document_images]) if document_images else "None"
+        
         input_text = f"""Policy Number: {state.get('policy_number', '')}
 Description: {state.get('description', '')}
-Image Path: {state.get('image_path', 'N/A')}
+Damage Images: 
+{damage_images_str}
+Document Images (from PDFs):
+{document_images_str}
 Claim Data:
 {claim_data_str}
 
 Your analysis process should:
-1. First, classify the vehicle damage from the image (if available) using classify_vehicle_damage
-2. Extract any text from documents using extract_text_from_image
-3. Retrieve policy information using get_policy_information
-4. Estimate repair costs using estimate_repair_cost
-5. Analyze all information and make a decision
+1. First, classify the vehicle damage from damage images (if available) using classify_vehicle_damage
+2. Extract any text from document images using extract_text_from_image (for insurance documents, receipts)
+3. Check if document images are AI-generated using detect_ai_generated_image
+4. Retrieve policy information using get_policy_information
+5. Estimate repair costs using estimate_repair_cost
+6. Analyze all information and make a decision
 
 Decision Criteria:
 - APPROVE if: damage is legitimate, within policy coverage, repair cost is reasonable
