@@ -1,6 +1,6 @@
 """Cost estimation tool for repair/medical costs."""
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, List, Union
 
 logger = logging.getLogger(__name__)
 

@@ -1,6 +1,6 @@
 """Damage classifier tool for analyzing vehicle damage from images."""
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from pathlib import Path
 from huggingface_hub import hf_hub_download
 from ultralytics import YOLO
@@ -74,6 +74,95 @@ def classify_damage(image_path: str) -> Dict[str, Any]:
     Args:
         image_path: Path to the vehicle damage image
         
+    Returns:
+        Dictionary with damage classification results:
+        - severity: "minor", "moderate", "severe", or "unknown"
+        - confidence: Confidence score (0.0 to 1.0)
+        - damage_types: List of damage types (derived from severity)
+        - location: Damage location (if detected)
+        - error: Error message if classification failed
+    """
+    # If image_path is a list, call classify_damages instead
+    if isinstance(image_path, list):
+        return classify_damages(image_path)
+
+
+def classify_damages(image_paths: List[str]) -> Dict[str, Any]:
+    """
+    Classify vehicle damage from multiple images and aggregate results.
+    
+    Args:
+        image_paths: List of paths to vehicle damage images
+        
+    Returns:
+        Dictionary with aggregated damage classification results:
+        - severity: Highest severity found among all images
+        - confidence: Average confidence across all images
+        - damage_types: Union of all damage types found
+        - per_image_results: List of results for each image
+        - error: Error message if classification failed
+    """
+    if not image_paths:
+        return {
+            "severity": "unknown",
+            "confidence": 0.0,
+            "damage_types": [],
+            "per_image_results": [],
+            "error": "No images provided"
+        }
+    
+    logger.info(f"Classifying damage from {len(image_paths)} images")
+    
+    per_image_results = []
+    all_damage_types = set()
+    confidences = []
+    severities = []
+    
+    # Severity ranking for aggregation
+    severity_rank = {"unknown": 0, "minor": 1, "moderate": 2, "severe": 3}
+    
+    for image_path in image_paths:
+        result = _classify_single_damage(image_path)
+        per_image_results.append({
+            "image_path": image_path,
+            "result": result
+        })
+        
+        if "error" not in result or result.get("severity") != "unknown":
+            if result.get("severity"):
+                severities.append(result.get("severity"))
+            if result.get("confidence"):
+                confidences.append(result.get("confidence"))
+            if result.get("damage_types"):
+                all_damage_types.update(result.get("damage_types"))
+    
+    # Aggregate results
+    highest_severity = "unknown"
+    if severities:
+        highest_severity = max(severities, key=lambda x: severity_rank.get(x, 0))
+    
+    avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
+    
+    result_dict = {
+        "severity": highest_severity,
+        "confidence": round(avg_confidence, 2),
+        "damage_types": list(all_damage_types),
+        "per_image_results": per_image_results,
+        "images_analyzed": len(image_paths)
+    }
+    
+    logger.info(f"Aggregated damage classification: {highest_severity} (avg confidence: {avg_confidence:.2f})")
+    
+    return result_dict
+
+
+def _classify_single_damage(image_path: str) -> Dict[str, Any]:
+    """
+    Classify damage severity and types from a single vehicle image using YOLO model.
+    
+    Args:
+        image_path: Path to the vehicle damage image
+    
     Returns:
         Dictionary with damage classification results:
         - severity: "minor", "moderate", "severe", or "unknown"

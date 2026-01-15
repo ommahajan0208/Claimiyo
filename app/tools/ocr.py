@@ -1,19 +1,20 @@
 """OCR tool for extracting text from images and documents."""
 import logging
 from pathlib import Path
+from typing import List, Union
 
 logger = logging.getLogger(__name__)
 
 
-def extract_text(image_path: str) -> str:
+def extract_text(image_path: Union[str, List[str]]) -> str:
     """
-    Extract text from an image using OCR.
+    Extract text from an image or multiple images using OCR.
     
     Args:
-        image_path: Path to the image file
+        image_path: Path to the image file, or list of paths to multiple images
         
     Returns:
-        Extracted text string
+        Extracted text string (concatenated if multiple images)
         
     Note:
         This is a stub implementation. In production, integrate with:
@@ -21,6 +22,10 @@ def extract_text(image_path: str) -> str:
         - Cloud OCR APIs (AWS Textract, Google Document AI, Azure OCR)
         - EasyOCR or PaddleOCR for better accuracy
     """
+    # Handle list of images
+    if isinstance(image_path, list):
+        return extract_texts(image_path)
+    
     logger.info(f"Extracting text from image: {image_path}")
     
     # Check if file exists
@@ -49,22 +54,30 @@ def extract_text(image_path: str) -> str:
     return mock_text.strip()
 
 
-
-# # Using AWS Textract
-# import boto3
-
-# textract = boto3.client('textract')
-
-# def extract_text(image_path: str) -> str:
-#     with open(image_path, 'rb') as document:
-#         response = textract.detect_document_text(
-#             Document={'Bytes': document.read()}
-#         )
+def extract_texts(image_paths: List[str]) -> str:
+    """
+    Extract text from multiple images using OCR and concatenate results.
     
-#     # Extract text from response
-#     text = ""
-#     for item in response['Blocks']:
-#         if item['BlockType'] == 'LINE':
-#             text += item['Text'] + "\n"
+    Args:
+        image_paths: List of paths to image files
+        
+    Returns:
+        Concatenated extracted text string from all images
+    """
+    if not image_paths:
+        logger.warning("No image paths provided")
+        return ""
     
-#     return text
+    logger.info(f"Extracting text from {len(image_paths)} images")
+    
+    all_text = []
+    for idx, image_path in enumerate(image_paths, 1):
+        logger.info(f"Processing image {idx}/{len(image_paths)}: {image_path}")
+        text = extract_text(image_path)
+        if text:
+            all_text.append(f"--- From Image {idx} ---\n{text}")
+    
+    combined_text = "\n\n".join(all_text)
+    logger.info(f"Extracted text from {len(image_paths)} images ({len(combined_text)} total characters)")
+    
+    return combined_text

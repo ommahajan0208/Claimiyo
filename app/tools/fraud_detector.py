@@ -1,6 +1,6 @@
 """Fraud detection tool for identifying suspicious claims."""
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Union
 from app.graph.state_schemas import ClaimState
 
 logger = logging.getLogger(__name__)

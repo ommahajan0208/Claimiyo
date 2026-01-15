@@ -1,6 +1,6 @@
 """AI image detector tool for detecting AI-generated images."""
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List, Union
 from pathlib import Path
 from huggingface_hub import InferenceClient
 from app.config import HUGGINGFACE_API_KEY
@@ -46,7 +46,7 @@ def detect_ai_image(image_path: str) -> Dict[str, Any]:
     Detect if an image is AI-generated using HuggingFace model.
     
     Args:
-        image_path: Path to the image file
+        image_path: Path to the image file, or list of paths to multiple images
         
     Returns:
         Dictionary with AI detection results:
@@ -57,6 +57,9 @@ def detect_ai_image(image_path: str) -> Dict[str, Any]:
         - prediction: "artificial" or "human"
         - error: Error message if detection failed
     """
+    # Handle list of images
+    if isinstance(image_path, list):
+        return detect_ai_images(image_path)
     logger.info(f"Detecting AI image from: {image_path}")
     
     # Check if file exists
@@ -170,6 +173,90 @@ def detect_ai_image(image_path: str) -> Dict[str, Any]:
             "prediction": "unknown",
             "error": error_msg
         }
+
+
+def detect_ai_images(image_paths: List[str]) -> Dict[str, Any]:
+    """
+    Detect if multiple images are AI-generated and aggregate results.
+    
+    Args:
+        image_paths: List of paths to image files
+        
+    Returns:
+        Dictionary with aggregated AI detection results:
+        - is_ai_generated: True if any image is AI-generated
+        - confidence: Average confidence across all images
+        - artificial_score: Average artificial score
+        - human_score: Average human score
+        - prediction: "artificial" or "human"
+        - per_image_results: List of results for each image
+        - error: Error message if detection failed
+    """
+    if not image_paths:
+        return {
+            "is_ai_generated": False,
+            "confidence": 0.0,
+            "artificial_score": 0.0,
+            "human_score": 0.0,
+            "prediction": "unknown",
+            "per_image_results": [],
+            "error": "No images provided"
+        }
+    
+    logger.info(f"Detecting AI images from {len(image_paths)} images")
+    
+    per_image_results = []
+    artificial_scores = []
+    human_scores = []
+    ai_generated_count = 0
+    
+    for image_path in image_paths:
+        result = detect_ai_image(image_path)
+        per_image_results.append({
+            "image_path": image_path,
+            "result": result
+        })
+        
+        if "error" not in result:
+            artificial_scores.append(result.get("artificial_score", 0.0))
+            human_scores.append(result.get("human_score", 0.0))
+            if result.get("is_ai_generated"):
+                ai_generated_count += 1
+    
+    # Aggregate results
+    avg_artificial = sum(artificial_scores) / len(artificial_scores) if artificial_scores else 0.0
+    avg_human = sum(human_scores) / len(human_scores) if human_scores else 0.0
+    
+    # Consider AI-generated if any image is AI-generated
+    is_ai_generated = ai_generated_count > 0
+    
+    # Confidence is the average of the maximum scores
+    if artificial_scores or human_scores:
+        max_scores = [max(a, h) for a, h in zip(artificial_scores, human_scores)]
+        confidence = sum(max_scores) / len(max_scores) if max_scores else 0.0
+    else:
+        confidence = 0.0
+    
+    # Determine prediction
+    if avg_artificial > avg_human:
+        prediction = "artificial"
+    else:
+        prediction = "human"
+    
+    result_dict = {
+        "is_ai_generated": is_ai_generated,
+        "confidence": round(confidence, 4),
+        "artificial_score": round(avg_artificial, 4),
+        "human_score": round(avg_human, 4),
+        "prediction": prediction,
+        "per_image_results": per_image_results,
+        "images_analyzed": len(image_paths),
+        "ai_generated_count": ai_generated_count
+    }
+    
+    logger.info(f"Aggregated AI detection: {prediction} (avg confidence: {confidence:.4f})")
+    
+    return result_dict
 
 
 def main():
