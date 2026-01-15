@@ -11,7 +11,8 @@ from app.config import (
     AGENT_MAX_EXECUTION_TIME,
     AGENT_MAX_TOKENS,
     AGENT_TIMEOUT,
-    AGENT_VERBOSE
+    AGENT_VERBOSE,
+    UPLOAD_DIR
 )
 
 logger = logging.getLogger(__name__)
@@ -80,8 +81,12 @@ def run_car_agent(state: ClaimState) -> Dict[str, Any]:
         if image_path_legacy and not damage_images:
             damage_images = [image_path_legacy]
         
-        damage_images_str = "\n".join([f"  - {img}" for img in damage_images]) if damage_images else "None"
-        document_images_str = "\n".join([f"  - {img}" for img in document_images]) if document_images else "None"
+        # Convert relative paths to absolute paths for tool execution
+        damage_images_abs = [str(UPLOAD_DIR.parent / path) for path in damage_images] if damage_images else []
+        document_images_abs = [str(UPLOAD_DIR.parent / path) for path in document_images] if document_images else []
+        
+        damage_images_str = "\n".join([f"  - {img}" for img in damage_images_abs]) if damage_images_abs else "None"
+        document_images_str = "\n".join([f"  - {img}" for img in document_images_abs]) if document_images_abs else "None"
         
         input_text = f"""Policy Number: {state.get('policy_number', '')}
 Description: {state.get('description', '')}

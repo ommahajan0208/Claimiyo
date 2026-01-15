@@ -72,7 +72,7 @@ def classify_damage(image_path: str) -> Dict[str, Any]:
     Classify damage severity and types from a vehicle image using YOLO model.
     
     Args:
-        image_path: Path to the vehicle damage image
+        image_path: Path to the vehicle damage image, or list of paths to multiple images
         
     Returns:
         Dictionary with damage classification results:
@@ -85,6 +85,10 @@ def classify_damage(image_path: str) -> Dict[str, Any]:
     # If image_path is a list, call classify_damages instead
     if isinstance(image_path, list):
         return classify_damages(image_path)
+    
+    # Otherwise, call _classify_single_damage for single image
+    return _classify_single_damage(image_path)
+
 
 
 def classify_damages(image_paths: List[str]) -> Dict[str, Any]:

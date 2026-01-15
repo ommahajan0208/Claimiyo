@@ -8,6 +8,7 @@ from fastapi import UploadFile
 from app.graph.graph_def import create_workflow
 from app.storage.json_store import save_claim, save_trace, save_run, get_claim
 from app.storage.file_store import save_uploaded_file, convert_pdf_to_jpegs
+from app.config import UPLOAD_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +225,9 @@ def run_claim_workflow_background_v2(
             logger.info(f"Converting {len(pdf_paths)} PDFs to JPEGs for claim {claim_id}")
             for pdf_path in pdf_paths:
                 try:
-                    converted_paths = convert_pdf_to_jpegs(pdf_path, claim_id)
+                    # Convert relative path to absolute
+                    abs_pdf_path = str(UPLOAD_DIR.parent / pdf_path)
+                    converted_paths = convert_pdf_to_jpegs(abs_pdf_path, claim_id)
                     document_image_paths.extend(converted_paths)
                     logger.info(f"Converted PDF to {len(converted_paths)} JPEGs")
                 except Exception as e:

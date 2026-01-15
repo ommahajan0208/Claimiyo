@@ -19,20 +19,10 @@ from app.config import (
 logger = logging.getLogger(__name__)
 
 # Import HuggingFace InferenceClient
-try:
-    from huggingface_hub import InferenceClient
-    HUGGINGFACE_AVAILABLE = True
-except ImportError:
-    HUGGINGFACE_AVAILABLE = False
-    logger.warning("huggingface_hub not installed. HuggingFace support unavailable.")
+from huggingface_hub import InferenceClient
 
 # Import OpenRouter/OpenAI for fallback
-try:
-    from langchain_openai import ChatOpenAI
-    OPENAI_AVAILABLE = True
-except ImportError:
-    OPENAI_AVAILABLE = False
-    logger.warning("langchain-openai not installed. OpenRouter fallback unavailable.")
+from langchain_openai import ChatOpenAI
 
 
 class HuggingFaceChatLLM(BaseChatModel):
@@ -69,7 +59,7 @@ class HuggingFaceChatLLM(BaseChatModel):
         self._client: Optional[InferenceClient] = None
         
         # Initialize client
-        if HUGGINGFACE_AVAILABLE and api_key:
+        if api_key:
             try:
                 self._client = InferenceClient(api_key=api_key)
             except Exception as e:
@@ -174,10 +164,7 @@ def create_llm(
     
     # Try HuggingFace first (primary)
     if provider == "huggingface":
-        if not HUGGINGFACE_AVAILABLE:
-            logger.warning("huggingface_hub not available. Falling back to OpenRouter.")
-            provider = "openrouter"
-        elif not HUGGINGFACE_API_KEY:
+        if not HUGGINGFACE_API_KEY:
             logger.warning("HUGGINGFACE_API_KEY not configured. Falling back to OpenRouter.")
             provider = "openrouter"
         else:
@@ -199,12 +186,6 @@ def create_llm(
     
     # Fallback to OpenRouter
     if provider == "openrouter":
-        if not OPENAI_AVAILABLE:
-            raise ImportError(
-                "langchain-openai is required for OpenRouter fallback. "
-                "Install it with: pip install langchain-openai"
-            )
-        
         if not OPENROUTER_API_KEY:
             raise ValueError(
                 "OPENROUTER_API_KEY is required when using OpenRouter provider. "
@@ -274,7 +255,7 @@ def create_reviewer_llm(
     temp = temperature if temperature is not None else LLM_TEMPERATURE
     
     # Try HuggingFace first (primary)
-    if HUGGINGFACE_AVAILABLE and api_key:
+    if api_key:
         try:
             llm = HuggingFaceChatLLM(
                 model=model_name,
@@ -291,11 +272,6 @@ def create_reviewer_llm(
             # Fall through to OpenRouter fallback
     
     # Fallback to OpenRouter
-    if not OPENAI_AVAILABLE:
-        raise ImportError(
-            "langchain-openai is required for OpenRouter fallback. "
-            "Install it with: pip install langchain-openai"
-        )
     
     fallback_key = fallback_api_key or OPENROUTER_API_KEY
     if not fallback_key:
