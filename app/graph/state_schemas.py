@@ -17,7 +17,9 @@ class ClaimState(TypedDict, total=False):
     claim_data: Dict[str, Any]
     
     # File uploads
-    image_path: Optional[str]
+    image_path: Optional[str]  # Legacy: single image path (for backwards compatibility)
+    damage_images: List[str]   # Car damage photos (v2 API)
+    document_images: List[str] # PDF-derived JPEGs for both claim types (v2 API)
     
     # Workflow control
     status: str  # 'processing', 'completed', 'failed'
@@ -51,3 +53,4 @@ class ClaimState(TypedDict, total=False):
     
     # Tracing
     traces: List[Dict[str, Any]]
+

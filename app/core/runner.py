@@ -2,12 +2,12 @@
 import logging
 import uuid
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from fastapi import UploadFile
 
 from app.graph.graph_def import create_workflow
 from app.storage.json_store import save_claim, save_trace, save_run, get_claim
-from app.storage.file_store import save_uploaded_file
+from app.storage.file_store import save_uploaded_file, convert_pdf_to_jpegs
 
 logger = logging.getLogger(__name__)
 
@@ -190,3 +190,131 @@ def run_claim_workflow_background(
         submitted_at=submitted_at,
         is_background=True
     ))
+
+
+def run_claim_workflow_background_v2(
+    claim_id: str,
+    run_id: str,
+    claim_data: Dict[str, Any],
+    claim_type: str,
+    damage_image_paths: Optional[List[str]] = None,
+    pdf_paths: Optional[List[str]] = None,
+    submitted_at: Optional[str] = None
+) -> None:
+    """
+    Synchronous wrapper for running v2 workflow with multi-file support in background tasks.
+    
+    This function handles PDF-to-JPEG conversion and passes image paths to the workflow.
+    
+    Args:
+        claim_id: Claim identifier
+        run_id: Workflow run identifier
+        claim_data: Claim information dictionary
+        claim_type: Type of claim ('car' or 'health')
+        damage_image_paths: List of paths to saved damage images (car claims only)
+        pdf_paths: List of paths to saved PDF files
+        submitted_at: ISO timestamp of claim submission
+    """
+    import asyncio
+    
+    try:
+        # Convert PDFs to JPEGs
+        document_image_paths = []
+        if pdf_paths:
+            logger.info(f"Converting {len(pdf_paths)} PDFs to JPEGs for claim {claim_id}")
+            for pdf_path in pdf_paths:
+                try:
+                    converted_paths = convert_pdf_to_jpegs(pdf_path, claim_id)
+                    document_image_paths.extend(converted_paths)
+                    logger.info(f"Converted PDF to {len(converted_paths)} JPEGs")
+                except Exception as e:
+                    logger.error(f"Error converting PDF {pdf_path}: {e}")
+                    # Continue with other PDFs, don't fail the entire claim
+        
+        # Prepare initial state with proper image paths
+        initial_state = {
+            "claim_id": claim_id,
+            "run_id": run_id,
+            "claim_type": claim_type,
+            "policy_number": claim_data.get("policy_number"),
+            "description": claim_data.get("description"),
+            "claim_data": claim_data,
+            "damage_images": damage_image_paths or [],
+            "document_images": document_image_paths or [],
+            "submitted_at": submitted_at or datetime.utcnow().isoformat() + "Z",
+            "status": "processing",
+            "traces": [],
+            "intermediate_steps": []
+        }
+        
+        # Create and compile workflow
+        workflow = create_workflow()
+        
+        # Execute workflow
+        final_state = workflow.invoke(initial_state)
+        
+        # Save results
+        decision = final_state.get("final_decision", "Rejected")
+        if decision not in ["Approved", "Rejected"]:
+            decision = "Rejected"
+        
+        # Prepare claim data with all fields
+        claim_update = {
+            "claim_id": claim_id,
+            "claim_type": claim_type,
+            "status": "completed",
+            "decision": decision,
+            "approved_amount": final_state.get("approved_amount", 0.0),
+            "reasoning": final_state.get("reasoning", "No reasoning provided"),
+            "policy_number": claim_data.get("policy_number"),
+            "description": claim_data.get("description"),
+            "submitted_at": initial_state["submitted_at"],
+            "processed_at": datetime.utcnow().isoformat() + "Z",
+            "claim_data": claim_data,
+            "damage_image_paths": damage_image_paths or [],
+            "pdf_paths": pdf_paths or [],
+            "document_image_paths": document_image_paths or []
+        }
+        
+        save_claim(claim_id, claim_update)
+        
+        save_trace(claim_id, {
+            "claim_id": claim_id,
+            "run_id": run_id,
+            "traces": final_state.get("traces", [])
+        })
+        
+        save_run(run_id, {
+            "run_id": run_id,
+            "claim_id": claim_id,
+            "status": "completed",
+            "started_at": initial_state["submitted_at"],
+            "completed_at": datetime.utcnow().isoformat() + "Z"
+        })
+        
+        logger.info(f"Completed v2 workflow for claim {claim_id}: {decision}")
+        
+    except Exception as e:
+        logger.error(f"Error in v2 workflow execution for {claim_id}: {e}", exc_info=True)
+        
+        # Update claim status to "failed"
+        try:
+            claim = get_claim(claim_id) or {}
+            save_claim(claim_id, {
+                **claim,
+                "status": "failed",
+                "error": str(e),
+                "failed_at": datetime.utcnow().isoformat() + "Z"
+            })
+        except Exception as save_error:
+            logger.error(f"Failed to save error state for claim {claim_id}: {save_error}", exc_info=True)
+        
+        # Save error state in run
+        save_run(run_id, {
+            "run_id": run_id,
+            "claim_id": claim_id,
+            "status": "failed",
+            "error": str(e),
+            "started_at": submitted_at or datetime.utcnow().isoformat() + "Z",
+            "failed_at": datetime.utcnow().isoformat() + "Z"
+        })
