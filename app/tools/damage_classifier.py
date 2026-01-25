@@ -1,6 +1,6 @@
 """Damage classifier tool for analyzing vehicle damage from images."""
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Union
 from pathlib import Path
 from huggingface_hub import hf_hub_download
 from ultralytics import YOLO
@@ -67,7 +67,7 @@ def _load_model() -> YOLO:
     return _model
 
 
-def classify_damage(image_path: str) -> Dict[str, Any]:
+def classify_damage(image_path: Union[str, List[str]]) -> Dict[str, Any]:
     """
     Classify damage severity and types from a vehicle image using YOLO model.
     

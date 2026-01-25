@@ -41,7 +41,7 @@ def _get_client() -> InferenceClient:
     return _client
 
 
-def detect_ai_image(image_path: str) -> Dict[str, Any]:
+def detect_ai_image(image_path: Union[str, List[str]]) -> Dict[str, Any]:
     """
     Detect if an image is AI-generated using HuggingFace model.
     

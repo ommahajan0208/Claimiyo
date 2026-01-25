@@ -301,7 +301,6 @@ def get_health_agent_tools() -> List:
     """Get list of LangChain tools for health insurance agent."""
     return [
         extract_medical_codes,
-        extract_text_from_image,
         detect_ai_generated_image,
         get_policy_information,
         estimate_repair_cost,
