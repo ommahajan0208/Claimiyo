@@ -24,27 +24,67 @@ The system uses a LangGraph workflow with the following nodes:
 
 ### Prerequisites
 
-- Python 3.10+
-- OpenAI API key
+- **Python 3.12.10** (recommended) - [Download here](https://www.python.org/downloads/release/python-31210/)
+  - **Important**: Use Python 3.12.x for best compatibility. Avoid Python 3.13+ (missing pre-built wheels)
+- HuggingFace API key and/or OpenRouter API key
 - Tesseract OCR (optional, for document processing)
 
 ### Installation
 
+#### Windows (PowerShell)
+
+```powershell
+# Verify Python version (should be 3.12.x)
+py -3.12 --version
+
+# Create virtual environment with Python 3.12
+py -3.12 -m venv venv
+
+# Activate virtual environment
+.\venv\Scripts\activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Create .env file for API keys
+# Add your API keys:
+# HUGGINGFACE_API_KEY=your_hf_key_here
+# OPENROUTER_API_KEY=your_openrouter_key_here
+```
+
+#### Linux/Mac
+
 ```bash
+# Verify Python version
+python3.12 --version
+
 # Create virtual environment
-python -m venv venv
+python3.12 -m venv venv
 
-# Activate on Windows
-venv\Scripts\activate
-
-# Activate on Linux/Mac
+# Activate virtual environment
 source venv/bin/activate
 
 # Install dependencies
 pip install -r requirements.txt
 
-# Configure environment - add your OpenAI API key
-# Edit .env and replace your_openai_api_key_here with actual key
+# Create .env file
+# Add your API keys:
+# HUGGINGFACE_API_KEY=your_hf_key_here
+# OPENROUTER_API_KEY=your_openrouter_key_here
+```
+
+### Environment Configuration
+
+Create a `.env` file in the project root:
+
+```env
+# LLM Provider API Keys (at least one required)
+HUGGINGFACE_API_KEY=your_huggingface_api_key_here
+OPENROUTER_API_KEY=your_openrouter_api_key_here
+
+# Optional: Model Configuration
+LLM_PROVIDER=openrouter  # or "huggingface"
+LLM_MODEL=openai/gpt-4o-mini
 ```
 
 ### Running the Server
