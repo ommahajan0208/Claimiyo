@@ -219,4 +219,4 @@ See inline comments in tool files for integration notes.
 
 ## License
 
-MIT
+Apache-2.0 license
