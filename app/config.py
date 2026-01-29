@@ -16,16 +16,16 @@ HUGGINGFACE_API_KEY = os.getenv("HUGGINGFACE_API_KEY", "")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 
-# Model configuration
-LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")  # Default: HuggingFace model
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "huggingface").lower()  # "huggingface" or "openrouter"
+# Model configuration - Optimized for ReAct agents and medical data extraction
+LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-4o-mini")  # Fast, instruction-following model for ReAct agents
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openrouter").lower()  # "huggingface" or "openrouter"
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.0"))
 
 # Output Validation Layer Configuration
-# Reviewer Models (all default to HuggingFace model)
-REVIEWER_1_MODEL = os.getenv("REVIEWER_1_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")
-REVIEWER_2_MODEL = os.getenv("REVIEWER_2_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")
-REVIEWER_3_MODEL = os.getenv("REVIEWER_3_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")
+# Reviewer Models - Diverse instruction-following models for consensus
+REVIEWER_1_MODEL = os.getenv("REVIEWER_1_MODEL", "openai/gpt-4o-mini")
+REVIEWER_2_MODEL = os.getenv("REVIEWER_2_MODEL", "mistralai/mistral-7b-instruct")
+REVIEWER_3_MODEL = os.getenv("REVIEWER_3_MODEL", "anthropic/claude-3-haiku")
 
 # Reviewer API Keys (defaults to main HUGGINGFACE_API_KEY if not set, falls back to OpenRouter if HF fails)
 REVIEWER_1_API_KEY = os.getenv("REVIEWER_1_API_KEY", HUGGINGFACE_API_KEY)
@@ -35,10 +35,10 @@ REVIEWER_2_FALLBACK_API_KEY = os.getenv("REVIEWER_2_FALLBACK_API_KEY", OPENROUTE
 REVIEWER_3_API_KEY = os.getenv("REVIEWER_3_API_KEY", HUGGINGFACE_API_KEY)
 REVIEWER_3_FALLBACK_API_KEY = os.getenv("REVIEWER_3_FALLBACK_API_KEY", OPENROUTER_API_KEY)
 
-# Verifier Configuration
-VERIFIER_MODEL = os.getenv("VERIFIER_MODEL", "deepseek-ai/DeepSeek-V3.2:novita")
-VERIFIER_API_KEY = os.getenv("VERIFIER_API_KEY", HUGGINGFACE_API_KEY)
-VERIFIER_FALLBACK_API_KEY = os.getenv("VERIFIER_FALLBACK_API_KEY", OPENROUTER_API_KEY)
+# Verifier Configuration - Optimized for fraud detection and medical analysis
+VERIFIER_MODEL = os.getenv("VERIFIER_MODEL", "openai/gpt-4o-mini")
+VERIFIER_API_KEY = os.getenv("VERIFIER_API_KEY", OPENROUTER_API_KEY)
+VERIFIER_FALLBACK_API_KEY = os.getenv("VERIFIER_FALLBACK_API_KEY", HUGGINGFACE_API_KEY)
 
 # Reviewer/Verifier Timeouts
 REVIEWER_TIMEOUT = int(os.getenv("REVIEWER_TIMEOUT", "60"))  # seconds

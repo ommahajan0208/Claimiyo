@@ -1,12 +1,13 @@
-"""Helper utilities for LangChain integration."""
+"""Helper utilities for LangChain integration - HuggingFace Hub + OpenRouter fallback."""
 import logging
 from typing import List, Optional, Any, Dict, Union
 from langchain.tools import BaseTool
 from langchain.agents import create_react_agent, AgentExecutor
 from langchain.prompts import PromptTemplate
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from pydantic import Field
 from app.config import (
     OPENROUTER_API_KEY,
     OPENROUTER_BASE_URL,
@@ -18,59 +19,29 @@ from app.config import (
 
 logger = logging.getLogger(__name__)
 
-# Import HuggingFace InferenceClient
+# Import HuggingFace Hub and OpenAI
 from huggingface_hub import InferenceClient
-
-# Import OpenRouter/OpenAI for fallback
 from langchain_openai import ChatOpenAI
 
 
-class HuggingFaceChatLLM(BaseChatModel):
-    """
-    Custom LangChain LLM wrapper for HuggingFace InferenceClient.
-    Extends BaseChatModel to support HuggingFace's chat completions API.
-    """
+class HuggingFaceLLM(BaseChatModel):
+    """Custom LangChain wrapper for HuggingFace InferenceClient."""
     
-    def __init__(
-        self,
-        model: str,
-        api_key: str,
-        temperature: float = 0.0,
-        max_tokens: Optional[int] = None,
-        timeout: Optional[int] = None,
-        **kwargs
-    ):
-        """
-        Initialize HuggingFace LLM.
-        
-        Args:
-            model: Model name (e.g., "deepseek-ai/DeepSeek-V3.2:novita")
-            api_key: HuggingFace API key
-            temperature: Temperature setting
-            max_tokens: Maximum tokens for response
-            timeout: Request timeout in seconds
-        """
-        super().__init__(**kwargs)
-        self.model = model
-        self.api_key = api_key
-        self.temperature = temperature
-        self.max_tokens = max_tokens
-        self.timeout = timeout
-        self._client: Optional[InferenceClient] = None
-        
-        # Initialize client
-        if api_key:
-            try:
-                self._client = InferenceClient(api_key=api_key)
-            except Exception as e:
-                logger.warning(f"Failed to initialize HuggingFace client: {e}")
-                self._client = None
-        else:
-            self._client = None
+    client: Any = Field(default=None, exclude=True)
+    repo_id: str = Field(...)
+    huggingface_api_token: str = Field(...)
+    temperature: float = Field(default=0.0)
+    max_tokens: Optional[int] = Field(default=2000)
+    
+    def __init__(self, **data):
+        super().__init__(**data)
+        self.client = InferenceClient(
+            model=self.repo_id,
+            token=self.huggingface_api_token
+        )
     
     @property
     def _llm_type(self) -> str:
-        """Return type of LLM."""
         return "huggingface"
     
     def _generate(
@@ -78,53 +49,30 @@ class HuggingFaceChatLLM(BaseChatModel):
         messages: List[BaseMessage],
         stop: Optional[List[str]] = None,
         run_manager: Optional[Any] = None,
-        **kwargs: Any
+        **kwargs: Any,
     ) -> ChatResult:
-        """
-        Generate chat response from HuggingFace.
-        
-        Args:
-            messages: List of LangChain messages
-            stop: Optional list of stop sequences
-            run_manager: Optional run manager
-            **kwargs: Additional arguments
-            
-        Returns:
-            ChatResult with generated message
-        """
-        if not self._client:
-            raise ValueError("HuggingFace client not initialized. Check API key.")
-        
-        # Convert LangChain messages to HuggingFace format
+        # Convert messages to HuggingFace format
         hf_messages = []
         for msg in messages:
             if isinstance(msg, HumanMessage):
                 hf_messages.append({"role": "user", "content": msg.content})
             elif isinstance(msg, AIMessage):
                 hf_messages.append({"role": "assistant", "content": msg.content})
+            elif isinstance(msg, SystemMessage):
+                hf_messages.append({"role": "system", "content": msg.content})
             else:
-                # Default to user role for other message types
                 hf_messages.append({"role": "user", "content": str(msg.content)})
         
-        # Prepare parameters
-        params = {
-            "model": self.model,
-            "messages": hf_messages,
-            "temperature": self.temperature,
-        }
-        
-        if self.max_tokens:
-            params["max_tokens"] = self.max_tokens
-        
         try:
-            # Call HuggingFace API
-            completion = self._client.chat.completions.create(**params)
+            response = self.client.chat_completion(
+                messages=hf_messages,
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
+                stream=False
+            )
             
-            # Extract response
-            response_content = completion.choices[0].message.content
-            
-            # Create LangChain message and result
-            message = AIMessage(content=response_content)
+            content = response.choices[0].message.content
+            message = AIMessage(content=content)
             generation = ChatGeneration(message=message)
             
             return ChatResult(generations=[generation])
@@ -132,10 +80,6 @@ class HuggingFaceChatLLM(BaseChatModel):
         except Exception as e:
             logger.error(f"HuggingFace API call failed: {e}")
             raise
-    
-    def _stream(self, messages: List[BaseMessage], stop: Optional[List[str]] = None, run_manager: Optional[Any] = None, **kwargs: Any):
-        """Streaming not implemented yet."""
-        raise NotImplementedError("Streaming not supported for HuggingFaceChatLLM")
 
 
 def create_llm(
@@ -144,7 +88,7 @@ def create_llm(
     max_tokens: Optional[int] = None,
     timeout: Optional[int] = 30,
     provider: Optional[str] = None
-) -> Union["HuggingFaceChatLLM", ChatOpenAI]:
+) -> Union[HuggingFaceLLM, ChatOpenAI]:
     """
     Create and configure LLM instance (HuggingFace primary, OpenRouter fallback).
     
@@ -156,7 +100,7 @@ def create_llm(
         provider: LLM provider ("huggingface" or "openrouter"). Defaults to config.
         
     Returns:
-        Configured LLM instance (HuggingFaceChatLLM or ChatOpenAI for OpenRouter)
+        Configured LLM instance (HuggingFaceLLM or ChatOpenAI)
     """
     provider = provider or LLM_PROVIDER
     model_name = model or LLM_MODEL
@@ -165,128 +109,31 @@ def create_llm(
     # Try HuggingFace first (primary)
     if provider == "huggingface":
         if not HUGGINGFACE_API_KEY:
-            logger.warning("HUGGINGFACE_API_KEY not configured. Falling back to OpenRouter.")
-            provider = "openrouter"
+            logger.warning("HUGGINGFACE_API_KEY not found, falling back to OpenRouter")
         else:
             try:
-                # Create HuggingFace LLM
-                llm = HuggingFaceChatLLM(
-                    model=model_name,
-                    api_key=HUGGINGFACE_API_KEY,
+                logger.info(f"Creating HuggingFace LLM: {model_name}")
+                llm = HuggingFaceLLM(
+                    repo_id=model_name,
+                    huggingface_api_token=HUGGINGFACE_API_KEY,
                     temperature=temp,
-                    max_tokens=max_tokens,
-                    timeout=timeout
+                    max_tokens=max_tokens
                 )
-                logger.info(f"Created HuggingFace LLM: {model_name}")
                 return llm
-                
             except Exception as e:
-                logger.warning(f"Failed to create HuggingFace LLM: {e}. Falling back to OpenRouter.")
-                provider = "openrouter"
+                logger.warning(f"HuggingFace LLM creation failed: {e}, falling back to OpenRouter")
     
-    # Fallback to OpenRouter
-    if provider == "openrouter":
-        if not OPENROUTER_API_KEY:
-            raise ValueError(
-                "OPENROUTER_API_KEY is required when using OpenRouter provider. "
-                "HuggingFace failed and no OpenRouter fallback available."
-            )
-        
-        try:
-            # Create OpenRouter LLM (OpenAI-compatible API)
-            llm_kwargs = {
-                "model": model_name,
-                "temperature": temp,
-                "openai_api_key": OPENROUTER_API_KEY,
-                "base_url": OPENROUTER_BASE_URL,
-            }
-            
-            if max_tokens:
-                llm_kwargs["max_tokens"] = max_tokens
-            
-            if timeout:
-                llm_kwargs["timeout"] = timeout
-            
-            llm = ChatOpenAI(**llm_kwargs)
-            logger.info(f"Created OpenRouter LLM (fallback): {model_name}")
-            return llm
-            
-        except Exception as e:
-            logger.error(f"Failed to create OpenRouter LLM: {e}")
-            raise ValueError(
-                f"Both HuggingFace and OpenRouter failed. "
-                f"HuggingFace error: {str(e) if 'HuggingFace' in str(e) else 'Unknown'}, "
-                f"OpenRouter error: {e}"
-            )
+    # OpenRouter fallback
+    if not OPENROUTER_API_KEY:
+        raise ValueError("No valid API keys available (HuggingFace and OpenRouter both missing/failed)")
     
-    raise ValueError(f"Unsupported LLM provider: {provider}. Use 'huggingface' or 'openrouter'.")
-
-
-def create_reviewer_llm(
-    model_name: str,
-    api_key: str,
-    fallback_api_key: Optional[str] = None,
-    base_url: Optional[str] = None,
-    temperature: Optional[float] = None,
-    max_tokens: Optional[int] = None,
-    timeout: Optional[int] = None
-) -> Union["HuggingFaceChatLLM", ChatOpenAI]:
-    """
-    Create an LLM instance for reviewers/verifiers with HuggingFace primary and OpenRouter fallback.
-    
-    This function creates a HuggingFace LLM instance using a specific API key,
-    with automatic fallback to OpenRouter if HuggingFace fails.
-    
-    Args:
-        model_name: Model name (e.g., "deepseek-ai/DeepSeek-V3.2:novita" for HF, or OpenRouter model)
-        api_key: HuggingFace API key to use (primary)
-        fallback_api_key: OpenRouter API key for fallback (optional, defaults to OPENROUTER_API_KEY)
-        base_url: Base URL for OpenRouter (defaults to OPENROUTER_BASE_URL)
-        temperature: Temperature setting (defaults to LLM_TEMPERATURE)
-        max_tokens: Maximum tokens for response
-        timeout: Request timeout in seconds
-        
-    Returns:
-        Configured LLM instance (HuggingFaceChatLLM or ChatOpenAI for OpenRouter fallback)
-    """
-    if not api_key:
-        raise ValueError("API key is required for reviewer/verifier LLM")
-    
-    temp = temperature if temperature is not None else LLM_TEMPERATURE
-    
-    # Try HuggingFace first (primary)
-    if api_key:
-        try:
-            llm = HuggingFaceChatLLM(
-                model=model_name,
-                api_key=api_key,
-                temperature=temp,
-                max_tokens=max_tokens,
-                timeout=timeout
-            )
-            logger.info(f"Created reviewer/verifier HuggingFace LLM: {model_name}")
-            return llm
-            
-        except Exception as e:
-            logger.warning(f"Failed to create HuggingFace reviewer LLM: {e}. Falling back to OpenRouter.")
-            # Fall through to OpenRouter fallback
-    
-    # Fallback to OpenRouter
-    
-    fallback_key = fallback_api_key or OPENROUTER_API_KEY
-    if not fallback_key:
-        raise ValueError(
-            "OpenRouter fallback API key is required when HuggingFace fails. "
-            "Provide fallback_api_key or set OPENROUTER_API_KEY."
-        )
-    
-    base = base_url or OPENROUTER_BASE_URL
+    logger.info(f"Creating OpenRouter LLM: {model_name}")
     
     llm_kwargs = {
         "model": model_name,
         "temperature": temp,
-        "openai_api_key": fallback_key,
-        "base_url": base,
+        "openai_api_key": OPENROUTER_API_KEY,
+        "base_url": OPENROUTER_BASE_URL,
     }
     
     if max_tokens:
@@ -296,7 +143,56 @@ def create_reviewer_llm(
         llm_kwargs["timeout"] = timeout
     
     llm = ChatOpenAI(**llm_kwargs)
-    logger.info(f"Created reviewer/verifier OpenRouter LLM (fallback): {model_name}")
+    logger.info(f"Created OpenRouter LLM: {model_name}")
+    
+    return llm
+
+
+def create_reviewer_llm(
+    model_name: str = "gpt-3.5-turbo",
+    temperature: float = 0.0,
+    max_tokens: Optional[int] = None,
+    timeout: Optional[int] = 60
+) -> ChatOpenAI:
+    """
+    Create LLM instances for reviewers and verifiers (OpenRouter only for consistency).
+    
+    Args:
+        model_name: Model name for reviewers
+        temperature: Temperature setting
+        max_tokens: Maximum tokens for response  
+        timeout: Request timeout in seconds
+        
+    Returns:
+        Configured ChatOpenAI instance
+    """
+    if not OPENROUTER_API_KEY:
+        # Try HuggingFace as fallback for reviewers
+        if HUGGINGFACE_API_KEY:
+            logger.warning("OpenRouter not available for reviewer, using HuggingFace")
+            return create_llm(model=model_name, temperature=temperature, max_tokens=max_tokens, provider="huggingface")
+        else:
+            raise ValueError("No API keys available for reviewer LLM")
+    
+    # Determine final API configuration
+    final_api_key = OPENROUTER_API_KEY
+    final_base_url = OPENROUTER_BASE_URL
+    
+    llm_kwargs = {
+        "model": model_name,
+        "temperature": temperature,
+        "openai_api_key": final_api_key,
+        "base_url": final_base_url,
+    }
+    
+    if max_tokens:
+        llm_kwargs["max_tokens"] = max_tokens
+    
+    if timeout:
+        llm_kwargs["timeout"] = timeout
+    
+    llm = ChatOpenAI(**llm_kwargs)
+    logger.info(f"Created reviewer/verifier LLM: {model_name}")
     
     return llm
 
@@ -304,7 +200,7 @@ def create_reviewer_llm(
 def create_react_agent_executor(
     tools: List[BaseTool],
     prompt: PromptTemplate,
-    llm: Optional[Union["HuggingFaceChatLLM", ChatOpenAI]] = None,
+    llm: Optional[ChatOpenAI] = None,
     verbose: bool = True,
     handle_parsing_errors: bool = True,
     max_iterations: int = 15,
@@ -313,7 +209,6 @@ def create_react_agent_executor(
 ) -> AgentExecutor:
     """
     Create a production-ready ReAct agent executor with specified tools.
-    Includes automatic fallback from HuggingFace to OpenRouter on errors.
     
     Args:
         tools: List of LangChain tools for the agent
@@ -326,7 +221,7 @@ def create_react_agent_executor(
         return_intermediate_steps: Whether to return intermediate steps
         
     Returns:
-        Configured AgentExecutor instance with fallback support
+        Configured AgentExecutor instance
     """
     if llm is None:
         llm = create_llm()

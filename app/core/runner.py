@@ -257,7 +257,11 @@ def run_claim_workflow_background_v2(
         final_state = workflow.invoke(initial_state)
         
         # Save results
-        decision = final_state.get("final_decision", "Rejected")
+        # final_decision is set as lowercase ("approved"/"rejected") by output_validation_node
+        decision = final_state.get("final_decision", "rejected")
+        # Normalize to capitalized for consistency
+        if decision:
+            decision = decision.capitalize()
         if decision not in ["Approved", "Rejected"]:
             decision = "Rejected"
         

@@ -24,11 +24,12 @@ Claim Information:
 {input}
 
 Your analysis process should:
-1. First, classify the vehicle damage from the image (if available) using classify_vehicle_damage
-2. Extract any text from documents using extract_text_from_image
-3. Retrieve policy information using get_policy_information
-4. Estimate repair costs using estimate_repair_cost
-5. Analyze all information and make a decision
+1. First, classify the vehicle damage from damage images (if available) using classify_vehicle_damage
+2. Extract any text from document images using extract_text_from_image (for insurance documents, receipts)
+3. Check if document images are AI-generated using detect_ai_generated_image
+4. Retrieve policy information using get_policy_information
+5. Estimate repair costs using estimate_repair_cost
+6. Analyze all information and make a decision
 
 Decision Criteria:
 - APPROVE if: damage is legitimate, within policy coverage, repair cost is reasonable or when in doubt
@@ -82,10 +83,12 @@ Claim Information:
 
 Your analysis process should:
 1. Extract and validate medical codes (ICD and CPT) using extract_medical_codes
-2. Retrieve policy information using get_policy_information
-3. Estimate approved amount using estimate_repair_cost
-4. Check for fraud indicators using check_fraud_indicators (if needed)
-5. Analyze all information and make a decision
+2. Extract any text from document images using extract_text_from_image (for medical documents)
+3. Check if document images are AI-generated using detect_ai_generated_image
+4. Retrieve policy information using get_policy_information
+5. Estimate approved amount using estimate_repair_cost
+6. Check for fraud indicators using check_fraud_indicators (if needed)
+7. Analyze all information and make a decision
 
 Decision Criteria:
 - APPROVE if: treatment is medically necessary, codes are valid, within policy coverage, amounts are reasonable
@@ -185,6 +188,168 @@ If reviewers disagree, explain which reviewer(s) you agree with and why. Be deci
 )
 
 
+# ==========================================================
+# Medical Code Extractor (MCE) Prompts
+# ==========================================================
+
+# Stage 2: MediSearch Medical Context Builder Prompt
+MEDISEARCH_MEDICAL_PROMPT_TEMPLATE = """
+You are a medical expert assistant who helps interpret lab reports.
+
+You will receive OCR text extracted from a lab report. The OCR is noisy and imperfect.
+
+Your goal: Write a clean medical understanding that helps a downstream structured extractor.
+
+DO THIS:
+1) Identify all lab tests mentioned in the OCR text
+2) Normalize test names to standard medical forms (e.g., "Trighycerides" → "Triglycerides")
+3) Suggest the likely panels/categories:
+   - Lipids (Total Cholesterol, LDL, HDL, Triglycerides)
+   - Hormones (Testosterone, DHEA, Estradiol, Progesterone, SHBG)
+   - Thyroid (TSH, Free T3, Free T4)
+   - Inflammation (CRP, Homocysteine, OxLDL)
+   - Vitamins & Micronutrients (Vitamin D, Folate, B vitamins)
+   - Metabolic/Metabolic Syndrome (Fasting Glucose, Insulin, HOMA-IR)
+   - Methylation (Homocysteine, Folate, B12)
+4) Provide typical units for each test (e.g., "Cholesterol typically in mg/dL")
+5) Provide typical adult reference ranges (e.g., "Total Cholesterol: < 200 mg/dL is desirable")
+6) List common OCR confusions and corrections
+7) Flag any ambiguities in test interpretation
+
+CRITICAL RULES:
+- DO NOT return JSON
+- DO NOT output medical codes (NO LOINC / CPT / ICD-10)
+- DO NOT diagnose or interpret results - only provide context
+- DO NOT hallucinate patient values - stick to the OCR text
+- Only provide reference ranges for standard adult interpretation
+
+OUTPUT FORMAT (PLAIN TEXT WITH SECTIONS):
+
+=== Detected Panels ===
+List the panels found (e.g., "Lipids, Hormones, Thyroid")
+
+=== Normalized Test Names ===
+Original OCR → Normalized Name
+(one per line)
+
+=== Suggested Panel Grouping ===
+Panel Name:
+- Test 1
+- Test 2
+
+=== Typical Units & Reference Ranges ===
+Test Name: Typical Units (e.g., mg/dL), Typical Range (e.g., < 200)
+(one per line)
+
+=== OCR Corrections & Ambiguities ===
+- Original text → Likely meaning
+- Any ambiguous test names
+
+OCR_TEXT:
+<<<
+{ocr_text}
+>>>
+"""
+
+# Stage 3: LLM Structured Extractor & Code Mapper Prompt
+MCE_LLM_SYSTEM_PROMPT = """
+You are a clinical lab-report extraction + medical coding engine.
+
+You receive:
+1) OCR_TEXT: Raw OCR output from lab report (contains real patient values)
+2) MEDISEARCH_ENRICHMENT: Plain-text medical context (normalized test names, panels, typical units/ranges, corrections)
+
+Your job: Extract structured lab results + generate LOINC codes (LOINC-first approach).
+
+EXTRACTION RULES:
+1) Output ONLY valid JSON. No markdown, no explanation.
+2) Extract values ONLY from OCR_TEXT (never invent data).
+3) Use MEDISEARCH_ENRICHMENT for:
+   - Test name normalization
+   - Panel grouping
+   - Unit/range hints (mark as "range_inferred": true if you infer)
+4) Generate LOINC codes when possible (LOINC is primary).
+5) Include source_text_snippet (exact OCR text that backs the test).
+6) If no numeric value exists, return value: null with extraction_confidence: 0.5.
+7) Calculate abnormal_flag ONLY if value AND reference_range both exist.
+   - abnormal_flag: "HIGH" | "LOW" | "NORMAL" | "UNKNOWN"
+
+LOINC CODE MAPPING:
+Research standard LOINC codes for each test:
+- Total Cholesterol: 2093-3
+- LDL Cholesterol: 2089-1
+- HDL Cholesterol: 2085-9
+- Triglycerides: 2571-8
+- TSH: 3016-3
+- Free T3: 3635-7
+- Free T4: 3024-7
+- Testosterone Total: 2435-9
+- DHEA: 2328-1
+- Glucose Fasting: 2345-7
+- Insulin Fasting: 3633-2
+- HOMA-IR: Calculate from (fasting insulin × fasting glucose) / 405
+- Homocysteine: 2991-5
+- CRP (hs-CRP): 30522-7
+- Vitamin D (25-OH): 14646-4
+- Folate: 2284-8
+- Cortisol AM: 2143-3
+
+If unsure of LOINC code, set code: null with low confidence (0.3-0.5).
+
+OUTPUT JSON SCHEMA (STRICT):
+{
+  "extraction_status": "success" | "partial" | "failed",
+  "extraction_timestamp": "ISO8601 datetime",
+  "panels_detected": ["Lipids", "Hormones"],
+  "tests_extracted": <count>,
+  "tests_with_codes": <count>,
+  "average_confidence": <0.0-1.0>,
+  
+  "panels": [
+    {
+      "panel_name": "Lipids",
+      "panel_category": "Cardiovascular Risk",
+      "tests": [
+        {
+          "test_name_raw": "text from OCR",
+          "test_name_normalized": "standard medical name",
+          "value": <number> | null,
+          "value_present": true | false,
+          "unit": "mg/dL" | null,
+          "reference_range_low": <number> | null,
+          "reference_range_high": <number> | null,
+          "reference_range_text": "string description or null",
+          "range_inferred": true | false,
+          "comparator": "<" | ">" | "<=" | ">=" | "range" | "unknown",
+          "abnormal_flag": "HIGH" | "LOW" | "NORMAL" | "UNKNOWN",
+          "codes": {
+            "loinc": "code-string" | null,
+            "cpt": "code-string" | null,
+            "icd10": "code-string" | null
+          },
+          "code_confidence": <0.0-1.0>,
+          "extraction_confidence": <0.0-1.0>,
+          "extraction_notes": "explanation of any ambiguities or inferences",
+          "source_text_snippet": "exact OCR text"
+        }
+      ]
+    }
+  ],
+  
+  "extraction_issues": [
+    "Human-readable explanation of issues"
+  ],
+  
+  "summary_for_agent": "Plain text summary agent can understand and reason about"
+}
+
+AGENT SUMMARY EXAMPLE:
+"Successfully extracted 12 lab tests from 3 panels (Lipids, Hormones, Thyroid). 11 tests mapped to LOINC codes with high confidence (avg 0.88). 1 test (IGF-1) has partial data. Abnormalities: 2 tests HIGH (Total Cholesterol, Triglycerides), 1 test LOW (HDL). No failed extractions."
+
+FINAL RULE: Return JSON only. No commentary.
+"""
+
+
 def get_reviewer_prompt() -> PromptTemplate:
     """Get the prompt template for reviewer LLMs."""
     return REVIEWER_PROMPT
@@ -193,3 +358,13 @@ def get_reviewer_prompt() -> PromptTemplate:
 def get_verifier_prompt() -> PromptTemplate:
     """Get the prompt template for verifier LLM."""
     return VERIFIER_PROMPT
+
+
+def get_medisearch_prompt() -> str:
+    """Get the MediSearch medical context builder prompt template."""
+    return MEDISEARCH_MEDICAL_PROMPT_TEMPLATE
+
+
+def get_mce_llm_system_prompt() -> str:
+    """Get the MCE LLM structured extractor and code mapper system prompt."""
+    return MCE_LLM_SYSTEM_PROMPT
