@@ -150,32 +150,46 @@ def create_llm(
 
 def create_reviewer_llm(
     model_name: str = "gpt-3.5-turbo",
+    api_key: Optional[str] = None,
+    fallback_api_key: Optional[str] = None,
     temperature: float = 0.0,
     max_tokens: Optional[int] = None,
     timeout: Optional[int] = 60
-) -> ChatOpenAI:
+) -> Union[HuggingFaceLLM, ChatOpenAI]:
     """
-    Create LLM instances for reviewers and verifiers (OpenRouter only for consistency).
+    Create LLM instances for reviewers and verifiers with fallback support.
     
     Args:
         model_name: Model name for reviewers
+        api_key: Primary API key (HuggingFace or OpenRouter)
+        fallback_api_key: Fallback API key (typically OpenRouter)
         temperature: Temperature setting
         max_tokens: Maximum tokens for response  
         timeout: Request timeout in seconds
         
     Returns:
-        Configured ChatOpenAI instance
+        Configured LLM instance (HuggingFace or ChatOpenAI)
     """
-    if not OPENROUTER_API_KEY:
-        # Try HuggingFace as fallback for reviewers
-        if HUGGINGFACE_API_KEY:
-            logger.warning("OpenRouter not available for reviewer, using HuggingFace")
-            return create_llm(model=model_name, temperature=temperature, max_tokens=max_tokens, provider="huggingface")
-        else:
-            raise ValueError("No API keys available for reviewer LLM")
+    # Try primary API key first
+    if api_key:
+        try:
+            # If primary is HuggingFace, create HuggingFace LLM
+            if api_key == HUGGINGFACE_API_KEY or not fallback_api_key:
+                logger.info(f"Creating HuggingFace reviewer LLM: {model_name}")
+                return HuggingFaceLLM(
+                    repo_id=model_name,
+                    huggingface_api_token=api_key,
+                    temperature=temperature,
+                    max_tokens=max_tokens or 2000
+                )
+        except Exception as e:
+            logger.warning(f"Failed to create HuggingFace reviewer LLM, using fallback: {e}")
     
-    # Determine final API configuration
-    final_api_key = OPENROUTER_API_KEY
+    # Use fallback (OpenRouter) or default
+    final_api_key = fallback_api_key or OPENROUTER_API_KEY
+    if not final_api_key:
+        raise ValueError("No API keys available for reviewer LLM")
+    
     final_base_url = OPENROUTER_BASE_URL
     
     llm_kwargs = {

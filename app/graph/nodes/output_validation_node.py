@@ -65,7 +65,6 @@ def validate_output(state: ClaimState) -> ClaimState:
         state["reviewer_3_output"] = reviewer_outputs[2]
         state["verifier_output"] = verifier_output
         state["final_judgment"] = final_judgment
-        state["decision"] = decision
         state["final_decision"] = decision.lower()
         state["approved_amount"] = approved_amount
         state["reasoning"] = verifier_output.get("final_justification", "")
@@ -95,7 +94,6 @@ def validate_output(state: ClaimState) -> ClaimState:
     except Exception as e:
         logger.error(f"Error in output validation for claim {claim_id}: {e}", exc_info=True)
         # Fallback to rejected decision on error
-        state["decision"] = "Rejected"
         state["final_decision"] = "rejected"
         state["approved_amount"] = 0.0
         state["reasoning"] = f"Output validation failed: {str(e)}. Claim requires manual review."
@@ -159,32 +157,23 @@ def _run_reviewers_parallel(state: ClaimState) -> Tuple[Dict[str, Any], Dict[str
         timeout=REVIEWER_TIMEOUT
     )
     
-    # Run reviewers in parallel using asyncio.run
+    # Run reviewers synchronously (avoiding asyncio event loop issues in thread pool)
     try:
-        results = asyncio.run(
-            asyncio.gather(
-                _run_reviewer_async(reviewer_1_llm, reviewer_prompt, agent_output_str, "reviewer_1", claim_id),
-                _run_reviewer_async(reviewer_2_llm, reviewer_prompt, agent_output_str, "reviewer_2", claim_id),
-                _run_reviewer_async(reviewer_3_llm, reviewer_prompt, agent_output_str, "reviewer_3", claim_id),
-                return_exceptions=True
-            )
-        )
-        
-        # Handle results (convert exceptions to error outputs)
-        reviewer_1_output = results[0] if not isinstance(results[0], Exception) else _create_failed_reviewer_output("reviewer_1", str(results[0]))
-        reviewer_2_output = results[1] if not isinstance(results[1], Exception) else _create_failed_reviewer_output("reviewer_2", str(results[1]))
-        reviewer_3_output = results[2] if not isinstance(results[2], Exception) else _create_failed_reviewer_output("reviewer_3", str(results[2]))
+        # Run each reviewer synchronously
+        reviewer_1_output = _run_reviewer_sync(reviewer_1_llm, reviewer_prompt, agent_output_str, "reviewer_1", claim_id)
+        reviewer_2_output = _run_reviewer_sync(reviewer_2_llm, reviewer_prompt, agent_output_str, "reviewer_2", claim_id)
+        reviewer_3_output = _run_reviewer_sync(reviewer_3_llm, reviewer_prompt, agent_output_str, "reviewer_3", claim_id)
         
         return (reviewer_1_output, reviewer_2_output, reviewer_3_output)
         
     except Exception as e:
-        logger.error(f"Error running reviewers in parallel for claim {claim_id}: {e}", exc_info=True)
+        logger.error(f"Error running reviewers for claim {claim_id}: {e}", exc_info=True)
         # Return all failed outputs
         error_output = _create_failed_reviewer_output("all", str(e))
         return (error_output, error_output, error_output)
 
 
-async def _run_reviewer_async(
+def _run_reviewer_sync(
     llm,
     prompt_template,
     agent_output: str,
@@ -192,7 +181,7 @@ async def _run_reviewer_async(
     claim_id: str
 ) -> Dict[str, Any]:
     """
-    Run a single reviewer asynchronously with timeout handling.
+    Run a single reviewer synchronously.
     
     Args:
         llm: LLM instance for the reviewer
@@ -208,14 +197,12 @@ async def _run_reviewer_async(
         # Format prompt with agent output
         formatted_prompt = prompt_template.format(agent_output=agent_output)
         
-        # Run with timeout
-        response = await asyncio.wait_for(
-            _invoke_llm_async(llm, formatted_prompt),
-            timeout=REVIEWER_TIMEOUT
-        )
+        # Invoke LLM synchronously
+        response = llm.invoke(formatted_prompt)
+        output_text = response.content if hasattr(response, 'content') else str(response)
+        output_text = output_text.strip()
         
         # Parse JSON response
-        output_text = response.strip()
         json_data = _extract_json_from_text(output_text)
         
         if not json_data:
@@ -238,9 +225,6 @@ async def _run_reviewer_async(
         logger.info(f"{reviewer_id} completed for claim {claim_id}: {json_data.get('judgment')}")
         return json_data
         
-    except asyncio.TimeoutError:
-        logger.error(f"{reviewer_id} timed out for claim {claim_id}")
-        return _create_failed_reviewer_output(reviewer_id, "Timeout")
     except Exception as e:
         logger.error(f"{reviewer_id} failed for claim {claim_id}: {e}", exc_info=True)
         return _create_failed_reviewer_output(reviewer_id, str(e))
