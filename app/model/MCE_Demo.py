@@ -3,24 +3,16 @@ Medical Code Extractor (MCE) Pipeline - Three-Stage Lab Report Processing.
 
 Architecture:
 1. OCR Producer: Extracts raw text from lab report images (app/tools/ocr.py)
-2. MediSearch Medical Context Builder: Enriches OCR text with medical knowledge
+2. LLM Medical Enrichment: Uses HuggingFace LLM to enrich OCR with medical knowledge
 3. LLM Structured Extractor & Code Mapper: Extracts structured lab data + LOINC/CPT/ICD codes
 
 Output: Agent-friendly JSON with panels, tests, codes, confidence scores, and audit evidence.
 """
 import os
-import uuid
 import json
 import logging
-import re
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any
 from datetime import datetime
-
-try:
-    from medisearch_client import MediSearchClient, Settings
-except ImportError:
-    MediSearchClient = None
-    Settings = None
 
 from app.agents.prompts import get_medisearch_prompt, get_mce_llm_system_prompt
 
@@ -34,17 +26,11 @@ logger = logging.getLogger(__name__)
 
 
 # ==========================================================
-# STAGE 2: MediSearch Enrichment Function
+# STAGE 2: LLM Medical Enrichment Function
 # ==========================================================
-def call_medisearch_enrichment(
-    ocr_text: str,
-    api_key: str,
-    model_type: str = "pro",
-    language: str = "English",
-    should_stream: bool = False,
-) -> str:
+def call_llm_medical_enrichment(ocr_text: str) -> str:
     """
-    Stage 2: Call MediSearch API for medical knowledge enrichment.
+    Stage 2: Call HuggingFace LLM for medical knowledge enrichment.
     
     Takes raw OCR text and returns plain-text medical context:
     - Normalized test names
@@ -52,76 +38,53 @@ def call_medisearch_enrichment(
     - Typical units and reference ranges
     - OCR corrections
     
+    Uses the same LLM as the main agent (meta-llama/Llama-3.3-70B-Instruct)
+    via HuggingFace/OpenRouter infrastructure.
+    
     Args:
         ocr_text: Raw OCR extracted text from lab report
-        api_key: MediSearch API key
-        model_type: Model type (pro/standard)
-        language: Language (default: English)
-        should_stream: Whether to stream response
         
     Returns:
-        Plain-text enrichment (NOT JSON, NOT codes)
+        Plain-text medical enrichment (NOT JSON, NOT codes)
         
     Raises:
-        ValueError: If API key missing or API fails
-        RuntimeError: If MediSearch returns no response
+        ValueError: If LLM call fails
     """
-    if not MediSearchClient:
-        logger.error("MediSearch client not installed. Install: pip install medisearch-client")
-        raise ImportError(
-            "MediSearch client library required. Install with: pip install medisearch-client"
-        )
-    
-    if not api_key:
-        raise ValueError("MEDISEARCH_API_KEY not provided")
-    
-    logger.info("STAGE 2: Calling MediSearch for medical enrichment")
+    logger.info("STAGE 2: Calling HuggingFace LLM for medical enrichment")
     
     try:
-        client = MediSearchClient(api_key=api_key)
-        conversation_id = str(uuid.uuid4())
+        # Import here to avoid circular imports
+        from app.langchain_utils import create_llm
+        from app.config import AGENT_TIMEOUT
         
+        # Create LLM with deterministic settings
+        llm = create_llm(
+            temperature=0.0,  # Deterministic for consistent enrichment
+            max_tokens=2000,  # Sufficient for enrichment context
+            timeout=AGENT_TIMEOUT
+        )
+        
+        # Get medical enrichment prompt
         prompt = get_medisearch_prompt().format(ocr_text=ocr_text)
-        settings = Settings(language=language, model_type=model_type)
         
-        logger.debug(f"MediSearch conversation_id: {conversation_id}")
+        logger.debug("Invoking LLM for medical context enrichment")
         
-        if should_stream:
-            chunks: List[str] = []
-            for event in client.send_message(
-                conversation=[prompt],
-                conversation_id=conversation_id,
-                settings=settings,
-                should_stream_response=True,
-            ):
-                if event.get("event") == "llm_response":
-                    chunk = event.get("data", "")
-                    chunks.append(chunk)
-                    logger.debug(f"Stream chunk: {len(chunk)} chars")
-            
-            enrichment = "".join(chunks).strip()
-        else:
-            responses = client.send_message(
-                conversation=[prompt],
-                conversation_id=conversation_id,
-                settings=settings,
-            )
-            
-            enrichment = None
-            for event in responses:
-                if event.get("event") == "llm_response":
-                    enrichment = str(event.get("data", "")).strip()
-                    break
-            
-            if not enrichment:
-                raise RuntimeError("MediSearch did not return an 'llm_response' event")
+        # Call LLM
+        response = llm.invoke(prompt)
+        
+        # Extract text from response
+        enrichment = response.content if hasattr(response, 'content') else str(response)
+        enrichment = enrichment.strip()
+        
+        if not enrichment:
+            raise ValueError("LLM returned empty enrichment response")
         
         logger.info(f"STAGE 2 Complete: Enrichment generated ({len(enrichment)} chars)")
         return enrichment
         
     except Exception as e:
-        logger.error(f"MediSearch enrichment failed: {str(e)}", exc_info=True)
-        raise
+        logger.error(f"LLM medical enrichment failed: {str(e)}", exc_info=True)
+        raise ValueError(f"Medical enrichment failed: {str(e)}")
 
 
 # ==========================================================
@@ -129,12 +92,12 @@ def call_medisearch_enrichment(
 # ==========================================================
 def call_llm_for_structured_extraction(
     ocr_text: str,
-    medisearch_enrichment_text: str,
+    medical_enrichment_text: str,
 ) -> Dict[str, Any]:
     """
     Stage 3: Call HuggingFace LLM to extract structured lab data + codes.
     
-    Takes OCR + MediSearch enrichment, returns structured JSON with:
+    Takes OCR + LLM medical enrichment, returns structured JSON with:
     - Parsed lab values grouped by panels
     - Extracted LOINC/CPT/ICD-10 codes
     - Confidence scores for each test
@@ -143,7 +106,7 @@ def call_llm_for_structured_extraction(
     
     Args:
         ocr_text: Raw OCR output from lab report
-        medisearch_enrichment_text: Plain-text medical enrichment
+        medical_enrichment_text: Plain-text medical enrichment from Stage 2
         
     Returns:
         Dictionary with extraction_status, panels, codes, confidence scores
@@ -162,9 +125,9 @@ OCR_TEXT:
 {ocr_text}
 >>>
 
-MEDISEARCH_ENRICHMENT:
+MEDICAL_ENRICHMENT:
 <<<
-{medisearch_enrichment_text}
+{medical_enrichment_text}
 >>>
 
 Return the final structured extraction JSON only. No explanation.
@@ -235,7 +198,7 @@ def run_mce_pipeline(ocr_text: str) -> Dict[str, Any]:
     
     Three-stage process:
     1. OCR Producer: Takes raw lab report image, outputs OCR text (external)
-    2. MediSearch Stage: Enriches OCR with medical context (plain text)
+    2. LLM Medical Enrichment: Uses HuggingFace LLM to enrich OCR with medical context
     3. LLM Extractor Stage: Extracts structured data + LOINC codes (JSON)
     
     Args:
@@ -251,11 +214,11 @@ def run_mce_pipeline(ocr_text: str) -> Dict[str, Any]:
         - summary_for_agent: Human-readable summary
         
     Raises:
-        ValueError: If MediSearch API key missing
+        ValueError: If LLM calls fail
         json.JSONDecodeError: If LLM returns invalid JSON
     """
     logger.info("=" * 70)
-    logger.info("Starting MCE Pipeline (OCR -> MediSearch -> LLM Extraction)")
+    logger.info("Starting MCE Pipeline (OCR -> LLM Enrichment -> LLM Extraction)")
     logger.info("=" * 70)
     
     try:
@@ -263,33 +226,13 @@ def run_mce_pipeline(ocr_text: str) -> Dict[str, Any]:
         # Already done by app/tools/ocr.py - ocr_text is input to this function
         logger.info(f"STAGE 1: OCR input received ({len(ocr_text)} chars)")
         
-        # =========== STAGE 2: MediSearch Enrichment ===========
-        medisearch_api_key = os.getenv("MEDISEARCH_API_KEY")
-        if not medisearch_api_key:
-            logger.warning("MEDISEARCH_API_KEY not found - skipping MediSearch enrichment")
-            logger.warning("Proceeding with LLM extraction using OCR text only")
-            medisearch_enrichment = f"""
-[MediSearch Enrichment Skipped - API Key Not Available]
-
-Using OCR text directly:
-- Tests will be extracted without medical knowledge context
-- Confidence scores may be lower
-- Panel grouping will be inferred from test names
-"""
-        else:
-            enrichment = call_medisearch_enrichment(
-                ocr_text=ocr_text,
-                api_key=medisearch_api_key,
-                model_type="pro",
-                language="English",
-                should_stream=False,
-            )
-            medisearch_enrichment = enrichment
+        # =========== STAGE 2: LLM Medical Enrichment ===========
+        medical_enrichment = call_llm_medical_enrichment(ocr_text)
         
         # =========== STAGE 3: LLM Extraction & Coding ===========
         final_json = call_llm_for_structured_extraction(
             ocr_text=ocr_text,
-            medisearch_enrichment_text=medisearch_enrichment,
+            medical_enrichment_text=medical_enrichment,
         )
         
         logger.info("=" * 70)
@@ -298,19 +241,12 @@ Using OCR text directly:
         
         return final_json
         
-    except ImportError as e:
-        logger.error(f"Import error (missing dependency): {str(e)}")
-        return _create_error_response(
-            status="failed",
-            message=f"Missing dependency: {str(e)}",
-            suggestion="Install required packages: pip install medisearch-client"
-        )
     except ValueError as e:
-        logger.error(f"Configuration error: {str(e)}")
+        logger.error(f"Pipeline error: {str(e)}")
         return _create_error_response(
             status="failed",
             message=str(e),
-            suggestion="Check API keys and environment configuration"
+            suggestion="Check LLM configuration and API keys"
         )
     except Exception as e:
         logger.error(f"Pipeline error: {str(e)}", exc_info=True)
@@ -369,7 +305,7 @@ aa HOMA-IR 0.24
     try:
         print("\nRunning MCE Pipeline...")
         print("(Stage 1: OCR input received)")
-        print("(Stage 2: MediSearch enrichment in progress...)")
+        print("(Stage 2: LLM medical enrichment in progress...)")
         print("(Stage 3: LLM extraction in progress...)")
         
         result = run_mce_pipeline(sample_ocr_text)
@@ -405,16 +341,11 @@ aa HOMA-IR 0.24
             tests_count = len(panel.get("tests", []))
             print(f"  {panel_name}: {tests_count} tests")
         
-    except NotImplementedError as e:
+    except ValueError as e:
         print(f"\nError: {e}")
         print("\nPlease configure:")
         print("  1. HuggingFace API key: Set HUGGINGFACE_API_KEY in .env")
-        print("  2. MediSearch API key (optional): Set MEDISEARCH_API_KEY in .env")
-        print("  3. LLM configuration in app/config.py")
-    except ImportError as e:
-        print(f"\nImport Error: {e}")
-        print("\nPlease install required dependencies:")
-        print("  pip install medisearch-client")
+        print("  2. LLM configuration in app/config.py")
     except Exception as e:
         print(f"\nPipeline Error: {str(e)}")
         import traceback

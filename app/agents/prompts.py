@@ -132,32 +132,53 @@ def get_health_agent_prompt() -> PromptTemplate:
 
 # Reviewer Prompt - Used by all three reviewers
 REVIEWER_PROMPT = PromptTemplate.from_template(
-    """You are an expert insurance claim reviewer. Your task is to evaluate an agent's decision on an insurance claim.
+    """You are an expert insurance claim reviewer.
+
+Your task is to independently evaluate an agent's decision on an insurance claim.
+You must be objective, strict, and evidence-based.
+
+IMPORTANT RULES:
+- Do NOT consider writing style, tone, or confidence.
+- Judge ONLY the decision and the reasoning.
+- Do NOT assume the agent is correct.
+- Do NOT ask questions or suggest next steps.
 
 Agent's Decision and Reasoning:
 {agent_output}
 
-Your evaluation should focus on:
-1. **Decision Correctness**: Is the APPROVE/REJECT decision appropriate based on the evidence?
-2. **Reasoning Logical Consistency**: Does the reasoning logically support the decision? Are there any contradictions or gaps?
+Evaluate the following:
 
-You must provide your judgment as either "agree" or "disagree" with the agent's decision, along with detailed justification.
+1. Decision Correctness:
+   Is the APPROVE or REJECT decision justified based on the available evidence?
+2. Reasoning Logical Consistency:
+   Does the reasoning logically support the decision without contradictions, gaps, or unsupported assumptions?
 
-Your response MUST be valid JSON in this exact format:
+You MUST provide your judgment as either "agree" or "disagree".
+
+Your response MUST be valid JSON in this EXACT format:
 {{
   "judgment": "agree" or "disagree",
-  "justification": "Detailed explanation of why you agree or disagree with the agent's decision",
-  "decision_correctness": "Your assessment of whether the decision is correct (e.g., 'The decision is correct because...' or 'The decision is incorrect because...')",
-  "reasoning_consistency": "Your assessment of the logical consistency of the reasoning (e.g., 'The reasoning is logically consistent because...' or 'The reasoning has gaps because...')"
+  "justification": "Clear, evidence-based explanation for your judgment",
+  "decision_correctness": "Assessment of whether the decision itself is correct",
+  "reasoning_consistency": "Assessment of whether the reasoning is logically consistent"
 }}
 
-Be thorough and objective in your evaluation."""
+Be thorough, impartial, and conservative in your evaluation."""
 )
 
 
 # Verifier Prompt - Aggregates reviewer feedback
 VERIFIER_PROMPT = PromptTemplate.from_template(
-    """You are a senior insurance claim verifier. Your task is to aggregate feedback from three independent reviewers and make a final judgment.
+    """You are a senior insurance claim verifier and the FINAL authority.
+
+Your task is to independently verify the agent's decision by critically analyzing
+feedback from three reviewers.
+
+IMPORTANT RULES:
+- You are NOT required to follow the majority.
+- If two or more reviewers are wrong, you MUST override them.
+- Correctness and logical consistency take priority over consensus.
+- Do NOT average opinions.
 
 Agent's Original Decision:
 {agent_output}
@@ -172,19 +193,19 @@ Reviewer 3 Feedback:
 {reviewer_3_output}
 
 Your task:
-1. Analyze all three reviewer judgments (agree/disagree)
-2. Consider their justifications and assessments
-3. Resolve any disagreements between reviewers
-4. Make a final judgment on whether to agree or disagree with the agent's decision
+1. Evaluate whether the agent's decision is correct based on evidence.
+2. Identify which reviewer analyses are logically sound or flawed.
+3. Resolve disagreements by prioritizing correctness and reasoning quality.
+4. Make a FINAL, independent judgment.
 
-Your response MUST be valid JSON in this exact format:
+Your response MUST be valid JSON in this EXACT format:
 {{
   "final_judgment": "agree" or "disagree",
-  "final_justification": "Comprehensive explanation of your final judgment, including how you resolved any disagreements between reviewers",
-  "reasoning_consistency": "Your assessment of the overall logical consistency of the agent's reasoning based on all reviewer feedback"
+  "final_justification": "Detailed explanation of your final decision, including why certain reviewer arguments were accepted or rejected",
+  "reasoning_consistency": "Assessment of the overall logical consistency of the agent's reasoning"
 }}
 
-If reviewers disagree, explain which reviewer(s) you agree with and why. Be decisive and provide clear reasoning."""
+Be decisive. Do not hedge. Do not defer to majority opinion."""
 )
 
 
@@ -192,8 +213,8 @@ If reviewers disagree, explain which reviewer(s) you agree with and why. Be deci
 # Medical Code Extractor (MCE) Prompts
 # ==========================================================
 
-# Stage 2: MediSearch Medical Context Builder Prompt
-MEDISEARCH_MEDICAL_PROMPT_TEMPLATE = """
+# Stage 2: LLM Medical Context Builder Prompt
+MEDICAL_ENRICHMENT_PROMPT_TEMPLATE = """
 You are a medical expert assistant who helps interpret lab reports.
 
 You will receive OCR text extracted from a lab report. The OCR is noisy and imperfect.
@@ -257,14 +278,14 @@ You are a clinical lab-report extraction + medical coding engine.
 
 You receive:
 1) OCR_TEXT: Raw OCR output from lab report (contains real patient values)
-2) MEDISEARCH_ENRICHMENT: Plain-text medical context (normalized test names, panels, typical units/ranges, corrections)
+2) MEDICAL_ENRICHMENT: Plain-text medical context (normalized test names, panels, typical units/ranges, corrections)
 
 Your job: Extract structured lab results + generate LOINC codes (LOINC-first approach).
 
 EXTRACTION RULES:
 1) Output ONLY valid JSON. No markdown, no explanation.
 2) Extract values ONLY from OCR_TEXT (never invent data).
-3) Use MEDISEARCH_ENRICHMENT for:
+3) Use MEDICAL_ENRICHMENT for:
    - Test name normalization
    - Panel grouping
    - Unit/range hints (mark as "range_inferred": true if you infer)
@@ -361,8 +382,8 @@ def get_verifier_prompt() -> PromptTemplate:
 
 
 def get_medisearch_prompt() -> str:
-    """Get the MediSearch medical context builder prompt template."""
-    return MEDISEARCH_MEDICAL_PROMPT_TEMPLATE
+    """Get the LLM medical context builder prompt template (formerly MediSearch)."""
+    return MEDICAL_ENRICHMENT_PROMPT_TEMPLATE
 
 
 def get_mce_llm_system_prompt() -> str:

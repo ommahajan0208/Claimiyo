@@ -69,7 +69,7 @@ def adaptive_threshold(gray):
     )
 
 
-def _extract_text_with_conf_filter(img, lang: str = "eng", min_conf: int = 70) -> str:
+def _extract_text_with_conf_filter(img, lang: str = "eng+hin+mar+tam+tel+ben+guj+kan+mal+pan+san+snd+urd", min_conf: int = 70) -> str:
     """
     Extract text from preprocessed image using confidence filtering.
     
@@ -77,7 +77,8 @@ def _extract_text_with_conf_filter(img, lang: str = "eng", min_conf: int = 70) -
     
     Args:
         img: Preprocessed image (binary/grayscale)
-        lang: OCR language (default: "eng")
+        lang: OCR language code(s). Can be single ("eng") or multiple ("eng+hin+mar").
+              Available: eng, hin, mar, tam, tel, ben, guj, kan, mal, pan, san, snd, urd, etc.
         min_conf: Minimum confidence threshold (0-100, default: 70)
         
     Returns:
@@ -123,7 +124,7 @@ def preprocess_for_ocr(image_path: str, scale: float = 1.8):
     return binary
 
 
-def extract_text(image_path: Union[str, List[str]]) -> str:
+def extract_text(image_path: Union[str, List[str]], lang: str = "eng+hin+mar+tam+tel+ben+guj+kan+mal+pan+san+snd+urd") -> str:
     """
     Extract text from an image or multiple images using OCR with preprocessing.
     
@@ -135,13 +136,18 @@ def extract_text(image_path: Union[str, List[str]]) -> str:
     
     Args:
         image_path: Path to the image file, or list of paths to multiple images
+        lang: OCR language code(s). Examples:
+              - Single language: "eng" (English)
+              - Multiple languages: "eng+hin" (English + Hindi)
+              - Indian languages: "eng+hin+mar" (English + Hindi + Marathi)
+              Available: eng, hin, mar, tam, tel, ben, guj, kan, mal, pan, san, snd, urd
         
     Returns:
         Extracted text string (concatenated if multiple images)
     """
     # Handle list of images
     if isinstance(image_path, list):
-        return extract_texts(image_path)
+        return extract_texts(image_path, lang=lang)
     
     logger.info(f"Extracting text from image: {image_path}")
     
@@ -156,7 +162,7 @@ def extract_text(image_path: Union[str, List[str]]) -> str:
         preprocessed = preprocess_for_ocr(str(image_path), scale=1.8)
         
         # Run OCR with confidence filtering to remove low-quality detections
-        text = _extract_text_with_conf_filter(preprocessed, lang="eng", min_conf=70)
+        text = _extract_text_with_conf_filter(preprocessed, lang=lang, min_conf=70)
         
         logger.info(f"Extracted {len(text)} characters from image")
         
@@ -181,12 +187,13 @@ def extract_text(image_path: Union[str, List[str]]) -> str:
         raise
 
 
-def extract_texts(image_paths: List[str]) -> str:
+def extract_texts(image_paths: List[str], lang: str = "eng+hin+mar+tam+tel+ben+guj+kan+mal+pan+san+snd+urd") -> str:
     """
     Extract text from multiple images using OCR and concatenate results.
     
     Args:
         image_paths: List of paths to image files
+        lang: OCR language code(s) (single like "eng" or multiple like "eng+hin")
         
     Returns:
         Concatenated extracted text string from all images
@@ -195,12 +202,12 @@ def extract_texts(image_paths: List[str]) -> str:
         logger.warning("No image paths provided")
         return ""
     
-    logger.info(f"Extracting text from {len(image_paths)} images")
+    logger.info(f"Extracting text from {len(image_paths)} images with language(s): {lang}")
     
     all_text = []
     for idx, image_path in enumerate(image_paths, 1):
         logger.info(f"Processing image {idx}/{len(image_paths)}: {image_path}")
-        text = extract_text(image_path)
+        text = extract_text(image_path, lang=lang)
         if text:
             all_text.append(f"--- From Image {idx} ---\n{text}")
     
@@ -222,6 +229,8 @@ def main():
     
     parser = argparse.ArgumentParser(description="OCR preprocessing pipeline + extraction")
     parser.add_argument("--image", required=True, help="Path to input image")
+    parser.add_argument("--lang", default="eng+hin+mar+tam+tel+ben+guj+kan+mal+pan+san+snd+urd", 
+                        help="OCR language(s). Use + to combine. Default: All Indian languages + English")
     parser.add_argument("--save-preprocessed", default=None, help="Path to save preprocessed image (optional)")
     args = parser.parse_args()
     
@@ -229,6 +238,7 @@ def main():
     print(f"OCR Text Extraction")
     print(f"{'='*60}")
     print(f"Image: {args.image}")
+    print(f"Language(s): {args.lang}")
     print(f"{'='*60}\n")
     
     try:
@@ -245,7 +255,7 @@ def main():
             print(f"[OK] Saved preprocessed image -> {save_path}\n")
         
         # Extract text using the main extract_text function
-        text = extract_text(args.image)
+        text = extract_text(args.image, lang=args.lang)
         
         # Print results
         print("Extracted Text:")

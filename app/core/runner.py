@@ -85,10 +85,12 @@ async def run_claim_workflow(
         final_state = workflow.invoke(initial_state)
         
         # Save results
-        # Ensure decision is always "Approved" or "Rejected" (never null)
-        decision = final_state.get("decision", "Rejected")
+        # final_decision is set as lowercase ("approved"/"rejected") by output_validation_node
+        decision = final_state.get("final_decision", "rejected")
+        # Normalize to capitalized for consistency
+        if decision:
+            decision = decision.capitalize()
         if decision not in ["Approved", "Rejected"]:
-            # Fallback: convert any other value to Rejected
             decision = "Rejected"
         
         # Prepare claim data with all fields
