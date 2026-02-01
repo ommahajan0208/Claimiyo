@@ -32,10 +32,10 @@ The system uses a **5-stage LangGraph workflow** with specialized nodes:
 
 ### Prerequisites
 
-- **Python 3.12.10** (recommended) - [Download here](https://www.python.org/downloads/release/python-31210/)
+- **Python 3.12.10** (recommended) 
   - **Important**: Use Python 3.12.x for best compatibility. Avoid Python 3.13+ (missing pre-built wheels)
 - HuggingFace API key and/or OpenRouter API key
-- Tesseract OCR (optional, for document processing)
+- Tesseract OCR 
 
 ### Installation
 
