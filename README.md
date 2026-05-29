@@ -35,6 +35,9 @@ The system uses a **5-stage LangGraph workflow** with specialized nodes:
 - **Python 3.12.10** (recommended) 
   - **Important**: Use Python 3.12.x for best compatibility. Avoid Python 3.13+ (missing pre-built wheels)
 - HuggingFace API key and/or OpenRouter API key
+- Ollama installed locally (only if you use `LLM_PROVIDER=ollama`)
+  - Install from `https://ollama.com/download`
+  - Pull the default model: `ollama pull llama3:latest`
 - Tesseract OCR 
 
 ### Installation
@@ -89,8 +92,12 @@ Create a `.env` file in the project root with the following configuration:
 # Primary LLM Provider (for agents)
 HUGGINGFACE_API_KEY=your_huggingface_api_key_here
 OPENROUTER_API_KEY=your_openrouter_api_key_here
-LLM_PROVIDER=huggingface  # or "openrouter"
-LLM_MODEL=meta-llama/Llama-3.3-70B-Instruct  # or your preferred model
+LLM_PROVIDER=ollama  # "huggingface" | "openrouter" | "ollama"
+LLM_MODEL=meta-llama/Llama-3.3-70B-Instruct  # used by huggingface/openrouter
+
+# Ollama (local) activation
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=llama3:latest
 
 # Reviewer LLMs (3 independent reviewers for output validation)
 REVIEWER_1_MODEL=meta-llama/Llama-3.3-70B-Instruct
@@ -121,7 +128,9 @@ AGENT_MAX_ITERATIONS=15
 AGENT_MAX_EXECUTION_TIME=300
 ```
 
-**Note**: The system supports multi-provider fallback. If HuggingFace API fails, it automatically falls back to OpenRouter.
+**Note**: If `LLM_PROVIDER=ollama`, the system uses `OLLAMA_MODEL` (default `llama3:latest`) for main and reviewer/verifier LLM calls through LangChain's Ollama chat model integration. For non-ollama providers, the existing HuggingFace/OpenRouter fallback behavior remains unchanged.
+
+**Compatibility note**: This repo currently uses `langchain==0.1.0` and `langchain-community==0.0.10`, so Ollama support is provided via `langchain_community.chat_models.ChatOllama`. Do not add `langchain-ollama` unless you upgrade the full LangChain stack together.
 
 ### Running the Server
 
