@@ -271,7 +271,7 @@ def main():
     
     # Predefined image path (relative to this file)
     script_dir = Path(__file__).parent
-    image_path = script_dir.parent / "model" / "ai-generated.jpeg"
+    image_path = script_dir.parent / "model" / "ai-generated.webp"
     
     print(f"\n{'='*60}")
     print(f"AI Image Detection")

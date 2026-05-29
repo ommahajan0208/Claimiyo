@@ -2,12 +2,12 @@
 from fastapi import FastAPI
 from app.api.v1 import claims, agents
 from app.api import v2
-from app.config import API_VERSION
 
 def register_routes(app: FastAPI):
     """Register all API routes with version prefix."""
-    # Register v1 routes
-    prefix_v1 = f"/api/{API_VERSION}"
+    # Always register versioned routes on fixed, explicit prefixes.
+    # Using a configurable prefix for v1 can collide with v2 when API_VERSION=v2.
+    prefix_v1 = "/api/v1"
     app.include_router(claims.router, prefix=prefix_v1, tags=["claims"])
     app.include_router(agents.router, prefix=prefix_v1, tags=["agents"])
     

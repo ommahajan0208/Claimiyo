@@ -7,7 +7,7 @@ client = InferenceClient(
 )
 
 script_dir = Path(__file__).parent
-path = script_dir / "ai-generated.jpeg"
+path = script_dir / "ai-generated.webp"
 output = client.image_classification(path, model="umm-maybe/AI-image-detector")
 
 print(output)

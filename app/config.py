@@ -15,10 +15,13 @@ HUGGINGFACE_API_KEY = os.getenv("HUGGINGFACE_API_KEY", "")
 # OpenRouter (Fallback)
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+# Ollama (Local)
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3:latest")
 
 # Model configuration - Optimized for ReAct agents and medical data extraction
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-4o-mini")  # Fast, instruction-following model for ReAct agents
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openrouter").lower()  # "huggingface" or "openrouter"
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openrouter").lower()  # "huggingface", "openrouter", or "ollama"
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.0"))
 
 # Output Validation Layer Configuration

@@ -41,6 +41,9 @@ Important rules:
 - Be thorough in your analysis
 - Provide clear, explainable reasoning
 - Your final answer MUST be valid JSON
+- Never output phrases like "Here's my thought process" or any chain-of-thought narration
+- Keep tool interactions concise; avoid repeating prior observations
+- Final Answer must be exactly one line starting with: Final Answer: {{ ...valid JSON... }}
 
 Your Final Answer must be valid JSON in this exact format:
 {{
@@ -100,6 +103,9 @@ Important rules:
 - Be thorough in your analysis
 - Provide clear, explainable reasoning
 - Your final answer MUST be valid JSON
+- Never output phrases like "Here's my thought process" or any chain-of-thought narration
+- Keep tool interactions concise; avoid repeating prior observations
+- Final Answer must be exactly one line starting with: Final Answer: {{ ...valid JSON... }}
 
 Your Final Answer must be valid JSON in this exact format:
 {{
