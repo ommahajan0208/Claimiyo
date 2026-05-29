@@ -1,6 +1,7 @@
 """Car insurance agent using LangChain ReAct pattern."""
 import logging
 import json
+from pathlib import Path
 from typing import Dict, Any, List, Optional
 from app.graph.state_schemas import ClaimState
 from app.langchain_utils import create_llm, create_react_agent_executor
@@ -16,6 +17,29 @@ from app.config import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _to_prompt_image_path(path_value: str) -> str:
+    """Normalize image paths for prompts without exposing machine-specific absolute paths."""
+    if not isinstance(path_value, str):
+        return str(path_value)
+
+    normalized = path_value.strip().replace("\\", "/")
+    if not normalized:
+        return normalized
+
+    path_obj = Path(normalized)
+    if path_obj.is_absolute():
+        project_root = UPLOAD_DIR.parent.parent
+        try:
+            normalized = str(path_obj.relative_to(project_root)).replace("\\", "/")
+        except Exception:
+            normalized = path_obj.name
+
+    if normalized.startswith("uploads/"):
+        normalized = f"data/{normalized}"
+
+    return normalized
 
 
 def run_car_agent(state: ClaimState) -> Dict[str, Any]:
@@ -58,13 +82,15 @@ def run_car_agent(state: ClaimState) -> Dict[str, Any]:
         )
         
         # Create ReAct agent executor
+        max_iterations = min(AGENT_MAX_ITERATIONS, 8)
+
         executor = create_react_agent_executor(
             tools=tools,
             prompt=prompt,
             llm=llm,
             verbose=AGENT_VERBOSE,
             handle_parsing_errors=True,
-            max_iterations=AGENT_MAX_ITERATIONS,
+            max_iterations=max_iterations,
             max_execution_time=AGENT_MAX_EXECUTION_TIME,
             return_intermediate_steps=True
         )
@@ -81,12 +107,12 @@ def run_car_agent(state: ClaimState) -> Dict[str, Any]:
         if image_path_legacy and not damage_images:
             damage_images = [image_path_legacy]
         
-        # Convert relative paths to absolute paths for tool execution
-        damage_images_abs = [str(UPLOAD_DIR.parent / path) for path in damage_images] if damage_images else []
-        document_images_abs = [str(UPLOAD_DIR.parent / path) for path in document_images] if document_images else []
-        
-        damage_images_str = "\n".join([f"  - {img}" for img in damage_images_abs]) if damage_images_abs else "None"
-        document_images_str = "\n".join([f"  - {img}" for img in document_images_abs]) if document_images_abs else "None"
+        # Provide model-safe relative paths in prompts; tools resolve them to local files.
+        damage_images_prompt = [_to_prompt_image_path(path) for path in damage_images] if damage_images else []
+        document_images_prompt = [_to_prompt_image_path(path) for path in document_images] if document_images else []
+
+        damage_images_str = "\n".join([f"  - {img}" for img in damage_images_prompt]) if damage_images_prompt else "None"
+        document_images_str = "\n".join([f"  - {img}" for img in document_images_prompt]) if document_images_prompt else "None"
         
         input_text = f"""Policy Number: {state.get('policy_number', '')}
 Description: {state.get('description', '')}
@@ -108,7 +134,24 @@ Your analysis process should:
 Decision Criteria:
 - APPROVE if: damage is legitimate, within policy coverage, repair cost is reasonable
 - REJECT if: damage is not covered, exceeds policy limits, or shows signs of fraud
-- Be conservative - when in doubt, flag for review"""
+- Be conservative - when in doubt, flag for review
+
+Path handling rules:
+- Use image paths exactly as listed above
+- Do not invent new paths or convert them to absolute machine paths
+- If multiple images are listed, you may pass them as newline-separated or comma-separated paths
+
+Tool usage rules:
+- If Document Images is None, skip extract_text_from_image and skip detect_ai_generated_image
+- Do not call the same tool more than once unless the previous call returned an error
+- Call estimate_repair_cost with JSON action input only, e.g. {{"claim_type":"car","damage_severity":"severe"}}
+- After completing classify_vehicle_damage, get_policy_information, and estimate_repair_cost, finalize immediately
+
+Final response rules:
+- Keep Thought and Action text concise (1-2 lines max)
+- Do not output chain-of-thought summaries like "Here's my thought process"
+- End with exactly one Final Answer: {{...}} JSON object and nothing else
+"""
         
         input_data = {"input": input_text}
         
@@ -158,7 +201,15 @@ def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]
     json_data = _extract_json_from_text(output_text)
 
     if not json_data:
-        # Completely unstructured output – keep everything as free‑form reasoning
+        # Try to build a structured fallback from executed tool observations.
+        fallback_data = _build_structured_fallback_from_steps(result, output_text)
+        if fallback_data:
+            logger.warning(
+                f"Recovered structured fallback output from intermediate steps for claim {claim_id}"
+            )
+            return fallback_data
+
+        # Completely unstructured output – keep everything as free-form reasoning
         logger.warning(
             f"Could not parse JSON from car agent output for claim {claim_id}. "
             f"Output preview: {output_text[:200]}"
@@ -197,6 +248,91 @@ def _parse_agent_output(result: Dict[str, Any], claim_id: str) -> Dict[str, Any]
     json_data.setdefault("key_factors", [])
 
     return json_data
+
+
+def _build_structured_fallback_from_steps(result: Dict[str, Any], raw_output: str) -> Optional[Dict[str, Any]]:
+    """Build a structured decision from tool observations when final JSON is missing."""
+    steps = result.get("intermediate_steps", []) or []
+
+    damage_data: Optional[Dict[str, Any]] = None
+    policy_data: Optional[Dict[str, Any]] = None
+    estimate_data: Optional[Dict[str, Any]] = None
+
+    for step in steps:
+        if not (isinstance(step, tuple) and len(step) >= 2):
+            continue
+
+        action = step[0]
+        observation = step[1]
+        tool_name = getattr(action, "tool", "")
+
+        parsed_observation: Optional[Dict[str, Any]] = None
+        if isinstance(observation, dict):
+            parsed_observation = observation
+        elif isinstance(observation, str):
+            parsed_observation = _extract_json_from_text(observation)
+        else:
+            parsed_observation = _extract_json_from_text(str(observation))
+
+        if not isinstance(parsed_observation, dict):
+            continue
+
+        if tool_name == "classify_vehicle_damage":
+            damage_data = parsed_observation
+        elif tool_name == "get_policy_information":
+            policy_data = parsed_observation
+        elif tool_name == "estimate_repair_cost":
+            estimate_data = parsed_observation
+
+    if not any([damage_data, policy_data, estimate_data]):
+        return None
+
+    severity = str((damage_data or {}).get("severity", "unknown"))
+    estimated_amount_raw = (estimate_data or {}).get("estimated_cost", 0.0)
+    try:
+        estimated_amount = float(estimated_amount_raw)
+    except Exception:
+        estimated_amount = 0.0
+
+    policy_status = str((policy_data or {}).get("status", "")).lower()
+    coverage_limit_raw = (policy_data or {}).get("coverage_limit")
+    coverage_limit: Optional[float]
+    try:
+        coverage_limit = float(coverage_limit_raw) if coverage_limit_raw is not None else None
+    except Exception:
+        coverage_limit = None
+
+    has_core_inputs = bool(damage_data and policy_data and estimate_data)
+    covered = policy_status == "active" and (coverage_limit is None or estimated_amount <= coverage_limit)
+    decision = "APPROVE" if has_core_inputs and covered and estimated_amount > 0 else "REJECT"
+
+    policy_coverage = "covered" if covered else "not_covered"
+    requires_review = not has_core_inputs
+
+    key_factors = [f"Damage severity assessed as {severity}"]
+    if coverage_limit is not None:
+        key_factors.append(f"Estimated repair ${estimated_amount:,.2f} vs coverage limit ${coverage_limit:,.2f}")
+    else:
+        key_factors.append(f"Estimated repair ${estimated_amount:,.2f}")
+    key_factors.append(f"Policy status: {policy_status or 'unknown'}")
+
+    reasoning = (
+        f"Derived structured fallback decision from tool outputs: severity={severity}, "
+        f"estimated_amount=${estimated_amount:,.2f}, policy_status={policy_status or 'unknown'}, "
+        f"coverage={policy_coverage}."
+    )
+
+    return {
+        "decision": decision,
+        "reasoning": reasoning,
+        "estimated_amount": estimated_amount,
+        "confidence_score": 0.75 if has_core_inputs else 0.55,
+        "key_factors": key_factors,
+        "policy_coverage": policy_coverage,
+        "requires_review": requires_review,
+        "recovery_note": "Recovered from missing Final Answer JSON using tool observations",
+        "raw_output": raw_output,
+    }
 
 
 def _extract_json_from_text(text: str) -> Optional[Dict[str, Any]]:

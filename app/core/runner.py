@@ -85,13 +85,13 @@ async def run_claim_workflow(
         final_state = workflow.invoke(initial_state)
         
         # Save results
-        # final_decision is set as lowercase ("approved"/"rejected") by output_validation_node
-        decision = final_state.get("final_decision", "rejected")
-        # Normalize to capitalized for consistency
-        if decision:
-            decision = decision.capitalize()
-        if decision not in ["Approved", "Rejected"]:
-            decision = "Rejected"
+        final_decision = str(final_state.get("final_decision", "rejected")).lower()
+        decision_map = {
+            "approved": "Approved",
+            "rejected": "Rejected",
+            "needs_review": "Needs_Review",
+        }
+        decision = decision_map.get(final_decision, "Rejected")
         
         # Prepare claim data with all fields
         claim_update = {
@@ -259,13 +259,13 @@ def run_claim_workflow_background_v2(
         final_state = workflow.invoke(initial_state)
         
         # Save results
-        # final_decision is set as lowercase ("approved"/"rejected") by output_validation_node
-        decision = final_state.get("final_decision", "rejected")
-        # Normalize to capitalized for consistency
-        if decision:
-            decision = decision.capitalize()
-        if decision not in ["Approved", "Rejected"]:
-            decision = "Rejected"
+        final_decision = str(final_state.get("final_decision", "rejected")).lower()
+        decision_map = {
+            "approved": "Approved",
+            "rejected": "Rejected",
+            "needs_review": "Needs_Review",
+        }
+        decision = decision_map.get(final_decision, "Rejected")
         
         # Prepare claim data with all fields
         claim_update = {

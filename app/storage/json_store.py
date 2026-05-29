@@ -71,6 +71,11 @@ def get_trace(claim_id: str) -> Optional[Dict[str, Any]]:
     return traces.get(claim_id)
 
 
+def get_all_traces() -> Dict[str, Any]:
+    """Get all traces."""
+    return _read_json(TRACES_DB_PATH)
+
+
 # Run operations
 def save_run(run_id: str, run_data: Dict[str, Any]):
     """Save workflow run metadata."""

@@ -3,13 +3,13 @@ import logging
 import json
 import uuid
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks, Query
 from pydantic import BaseModel, Field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.core.runner import run_claim_workflow_background_v2
-from app.storage.json_store import get_claim, get_trace, save_claim
-from app.storage.file_store import save_uploaded_file, convert_pdf_to_jpegs
+from app.storage.json_store import get_claim, get_trace, save_claim, get_all_claims, get_all_traces
+from app.storage.file_store import save_uploaded_file
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,228 @@ class ClaimResponse(BaseModel):
     status: str
     submitted_at: str
     message: str
+
+
+def _parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
+    """Parse an ISO datetime string with optional Z suffix."""
+    if not value:
+        return None
+
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def _normalize_status(claim: Dict[str, Any]) -> str:
+    """Normalize claim status for filtering and display."""
+    status = str(claim.get("status", "")).lower()
+    decision = str(claim.get("decision", claim.get("final_decision", ""))).lower()
+
+    if status in ["processing", "failed"]:
+        return status
+
+    if decision == "approved":
+        return "approved"
+    if decision == "rejected":
+        return "rejected"
+    if decision == "needs_review":
+        return "needs_review"
+
+    return status or "unknown"
+
+
+def _extract_trace_summary(trace_record: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract fraud and consensus summary from trace nodes."""
+    traces = trace_record.get("traces", [])
+    fraud_indicators_count = 0
+    reviewer_judgments: List[str] = []
+
+    for node in traces:
+        if node.get("node") == "verifier_node":
+            fraud_indicators_count = int(node.get("fraud_indicators_count", 0) or 0)
+        if node.get("node") == "output_validation_node":
+            for key in ["reviewer_1_judgment", "reviewer_2_judgment", "reviewer_3_judgment"]:
+                reviewer_judgment = str(node.get(key, "")).strip().lower()
+                if reviewer_judgment:
+                    reviewer_judgments.append(reviewer_judgment)
+
+    distinct_judgments = {j for j in reviewer_judgments if j in ["agree", "disagree"]}
+    reviewer_disagreement = len(distinct_judgments) > 1
+
+    return {
+        "fraud_indicators_count": fraud_indicators_count,
+        "reviewer_disagreement": reviewer_disagreement,
+    }
+
+
+@router.get("/claims")
+async def list_claims(
+    status: Optional[str] = Query(None, description="Filter by status"),
+    claim_type: Optional[str] = Query(None, description="Filter by claim type: car|health"),
+    q: Optional[str] = Query(None, description="Search query by claim_id, policy_number, description"),
+    has_fraud: Optional[bool] = Query(None, description="Filter by fraud indicators"),
+    sort_by: str = Query("submitted_at", description="Sort field"),
+    sort_order: str = Query("desc", description="Sort order: asc|desc"),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(10, ge=1, le=100, description="Items per page"),
+):
+    """List claims with filtering, sorting, and pagination."""
+    try:
+        claims_map = get_all_claims()
+        traces_map = get_all_traces()
+
+        items: List[Dict[str, Any]] = []
+        for claim_id, claim in claims_map.items():
+            trace_summary = _extract_trace_summary(traces_map.get(claim_id, {}))
+            normalized_status = _normalize_status(claim)
+
+            item = {
+                **claim,
+                "claim_id": claim_id,
+                "normalized_status": normalized_status,
+                "fraud_indicators_count": trace_summary["fraud_indicators_count"],
+                "reviewer_disagreement": trace_summary["reviewer_disagreement"],
+                "claim_amount": float(claim.get("claim_data", {}).get("claim_amount", 0) or 0),
+            }
+            items.append(item)
+
+        if status:
+            status_lower = status.lower()
+            items = [item for item in items if str(item.get("normalized_status", "")).lower() == status_lower]
+
+        if claim_type:
+            claim_type_lower = claim_type.lower()
+            items = [item for item in items if str(item.get("claim_type", "")).lower() == claim_type_lower]
+
+        if has_fraud is not None:
+            if has_fraud:
+                items = [item for item in items if int(item.get("fraud_indicators_count", 0)) > 0]
+            else:
+                items = [item for item in items if int(item.get("fraud_indicators_count", 0)) == 0]
+
+        if q:
+            query = q.lower().strip()
+            items = [
+                item for item in items
+                if query in str(item.get("claim_id", "")).lower()
+                or query in str(item.get("policy_number", "")).lower()
+                or query in str(item.get("description", "")).lower()
+            ]
+
+        sort_key = sort_by.lower()
+        reverse = sort_order.lower() != "asc"
+
+        if sort_key == "approved_amount":
+            items.sort(key=lambda x: float(x.get("approved_amount", 0) or 0), reverse=reverse)
+        elif sort_key == "claim_amount":
+            items.sort(key=lambda x: float(x.get("claim_amount", 0) or 0), reverse=reverse)
+        elif sort_key == "status":
+            items.sort(key=lambda x: str(x.get("normalized_status", "")), reverse=reverse)
+        elif sort_key == "fraud_indicators_count":
+            items.sort(key=lambda x: int(x.get("fraud_indicators_count", 0) or 0), reverse=reverse)
+        else:
+            items.sort(
+                key=lambda x: _parse_iso_datetime(x.get("submitted_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                reverse=reverse,
+            )
+
+        total = len(items)
+        start = (page - 1) * page_size
+        end = start + page_size
+        paginated_items = items[start:end]
+
+        return {
+            "items": paginated_items,
+            "meta": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": (total + page_size - 1) // page_size,
+            },
+        }
+    except Exception as e:
+        logger.error(f"Error listing claims: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/claims/stats")
+async def get_claim_stats(period: str = Query("today", description="today|all")):
+    """Return aggregate claim statistics for dashboard cards."""
+    try:
+        claims_map = get_all_claims()
+        traces_map = get_all_traces()
+
+        now = datetime.utcnow()
+
+        def in_period(claim: Dict[str, Any]) -> bool:
+            if period == "all":
+                return True
+            submitted_at = _parse_iso_datetime(claim.get("submitted_at"))
+            if not submitted_at:
+                return False
+            return submitted_at.date() == now.date()
+
+        claims = [claim for claim in claims_map.values() if in_period(claim)]
+
+        enriched_claims: List[Dict[str, Any]] = []
+        for claim in claims:
+            claim_id = claim.get("claim_id")
+            trace_summary = _extract_trace_summary(traces_map.get(claim_id, {}))
+            enriched_claims.append({
+                **claim,
+                "normalized_status": _normalize_status(claim),
+                "fraud_indicators_count": trace_summary["fraud_indicators_count"],
+            })
+
+        total_claims = len(enriched_claims)
+        pending_review = len([
+            c for c in enriched_claims
+            if c.get("normalized_status") in ["processing", "needs_review"]
+        ])
+        fraud_alerts = len([
+            c for c in enriched_claims
+            if int(c.get("fraud_indicators_count", 0) or 0) > 0
+        ])
+
+        completed_claims = [
+            c for c in enriched_claims
+            if c.get("normalized_status") in ["approved", "rejected"]
+        ]
+        approved_claims = [
+            c for c in completed_claims
+            if c.get("normalized_status") == "approved"
+        ]
+
+        approval_rate = 0.0
+        if completed_claims:
+            approval_rate = (len(approved_claims) / len(completed_claims)) * 100
+
+        total_payout = sum(float(c.get("approved_amount", 0) or 0) for c in approved_claims)
+
+        processing_durations: List[float] = []
+        for claim in completed_claims:
+            submitted_at = _parse_iso_datetime(claim.get("submitted_at"))
+            processed_at = _parse_iso_datetime(claim.get("processed_at"))
+            if submitted_at and processed_at:
+                processing_durations.append((processed_at - submitted_at).total_seconds())
+
+        avg_processing_time_seconds = 0.0
+        if processing_durations:
+            avg_processing_time_seconds = sum(processing_durations) / len(processing_durations)
+
+        return {
+            "period": period,
+            "total_claims": total_claims,
+            "pending_review": pending_review,
+            "fraud_alerts": fraud_alerts,
+            "avg_processing_time_seconds": round(avg_processing_time_seconds, 2),
+            "approval_rate": round(approval_rate, 2),
+            "total_payout": round(total_payout, 2),
+        }
+    except Exception as e:
+        logger.error(f"Error computing claim stats: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/claims", response_model=ClaimResponse, status_code=201)
@@ -227,10 +449,20 @@ async def get_claim_trace(claim_id: str):
     """
     try:
         trace = get_trace(claim_id)
-        if not trace:
-            raise HTTPException(status_code=404, detail=f"Trace for claim {claim_id} not found")
-        
-        return trace
+        if trace:
+            return trace
+
+        claim = get_claim(claim_id)
+        if not claim:
+            raise HTTPException(status_code=404, detail=f"Claim {claim_id} not found")
+
+        # Trace is created at the end of processing; avoid surfacing this as a hard 404.
+        return {
+            "claim_id": claim_id,
+            "status": str(claim.get("status", "processing")),
+            "trace_available": False,
+            "message": "Trace is not available yet. Claim is still processing."
+        }
         
     except HTTPException:
         raise

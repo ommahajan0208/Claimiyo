@@ -1,4 +1,4 @@
-"""Helper utilities for LangChain integration - HuggingFace Hub + OpenRouter fallback."""
+"""Helper utilities for LangChain integration - HuggingFace, OpenRouter, and Ollama providers."""
 import logging
 from typing import List, Optional, Any, Dict, Union
 from langchain.tools import BaseTool
@@ -11,6 +11,8 @@ from pydantic import Field
 from app.config import (
     OPENROUTER_API_KEY,
     OPENROUTER_BASE_URL,
+    OLLAMA_BASE_URL,
+    OLLAMA_MODEL,
     HUGGINGFACE_API_KEY,
     LLM_MODEL,
     LLM_PROVIDER,
@@ -22,6 +24,55 @@ logger = logging.getLogger(__name__)
 # Import HuggingFace Hub and OpenAI
 from huggingface_hub import InferenceClient
 from langchain_openai import ChatOpenAI
+
+try:
+    # Compatible with langchain==0.1.x / langchain-community==0.0.x
+    from langchain_community.chat_models import ChatOllama
+except ImportError:
+    try:
+        # Optional support for newer LangChain stacks.
+        from langchain_ollama import ChatOllama
+    except ImportError:
+        ChatOllama = None
+
+
+def _normalize_openrouter_model_name(model_name: str) -> str:
+    """Normalize common model-id aliases to OpenRouter canonical names."""
+    if not model_name:
+        return model_name
+
+    canonical_map = {
+        "qwen/qwen2.5-72b-instruct": "qwen/qwen-2.5-72b-instruct",
+        "qwen/qwen2.5-32b-instruct": "qwen/qwen-2.5-32b-instruct",
+        "qwen/qwen2.5-14b-instruct": "qwen/qwen-2.5-14b-instruct",
+        "qwen/qwen2.5-7b-instruct": "qwen/qwen-2.5-7b-instruct",
+        "deepseek-ai/deepseek-r1-distill-llama-70b": "deepseek/deepseek-r1-distill-llama-70b",
+    }
+
+    normalized = model_name.strip()
+    return canonical_map.get(normalized.lower(), normalized)
+
+
+def _build_ollama_kwargs(
+    model_name: str,
+    temperature: float,
+    max_tokens: Optional[int] = None,
+    timeout: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Build kwargs for ChatOllama, mapping generic options to Ollama-compatible fields."""
+    kwargs: Dict[str, Any] = {
+        "base_url": OLLAMA_BASE_URL,
+        "model": model_name.strip(),
+        "temperature": temperature,
+    }
+
+    if timeout:
+        kwargs["timeout"] = timeout
+
+    if max_tokens:
+        kwargs["num_predict"] = max_tokens
+
+    return kwargs
 
 
 class HuggingFaceLLM(BaseChatModel):
@@ -88,23 +139,39 @@ def create_llm(
     max_tokens: Optional[int] = None,
     timeout: Optional[int] = 30,
     provider: Optional[str] = None
-) -> Union[HuggingFaceLLM, ChatOpenAI]:
+) -> Union[HuggingFaceLLM, ChatOpenAI, Any]:
     """
-    Create and configure LLM instance (HuggingFace primary, OpenRouter fallback).
+    Create and configure LLM instance for configured provider.
     
     Args:
         model: Model name (defaults to config)
         temperature: Temperature setting (defaults to config)
         max_tokens: Maximum tokens for response
         timeout: Request timeout in seconds
-        provider: LLM provider ("huggingface" or "openrouter"). Defaults to config.
+        provider: LLM provider ("huggingface", "openrouter", or "ollama"). Defaults to config.
         
     Returns:
-        Configured LLM instance (HuggingFaceLLM or ChatOpenAI)
+        Configured LLM instance
     """
-    provider = provider or LLM_PROVIDER
-    model_name = model or LLM_MODEL
+    provider = (provider or LLM_PROVIDER).lower()
+    model_name = model or (OLLAMA_MODEL if provider == "ollama" else LLM_MODEL)
     temp = temperature if temperature is not None else LLM_TEMPERATURE
+
+    if provider == "ollama":
+        if ChatOllama is None:
+            raise ValueError(
+                "LLM_PROVIDER=ollama but ChatOllama is unavailable. "
+                "Install a compatible package: langchain-community (0.0.x) or langchain-ollama (newer stack)."
+            )
+
+        ollama_kwargs = _build_ollama_kwargs(
+            model_name=model_name,
+            temperature=temp,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        )
+        logger.info(f"Creating Ollama LLM: {model_name}")
+        return ChatOllama(**ollama_kwargs)
     
     # Try HuggingFace first (primary)
     if provider == "huggingface":
@@ -154,8 +221,9 @@ def create_reviewer_llm(
     fallback_api_key: Optional[str] = None,
     temperature: float = 0.0,
     max_tokens: Optional[int] = None,
-    timeout: Optional[int] = 60
-) -> Union[HuggingFaceLLM, ChatOpenAI]:
+    timeout: Optional[int] = 60,
+    provider: Optional[str] = None,
+) -> Union[HuggingFaceLLM, ChatOpenAI, Any]:
     """
     Create LLM instances for reviewers and verifiers with fallback support.
     
@@ -166,49 +234,75 @@ def create_reviewer_llm(
         temperature: Temperature setting
         max_tokens: Maximum tokens for response  
         timeout: Request timeout in seconds
+        provider: LLM provider override. Defaults to app-level LLM_PROVIDER.
         
     Returns:
-        Configured LLM instance (HuggingFace or ChatOpenAI)
+        Configured LLM instance
     """
-    # Try primary API key first
-    if api_key:
-        try:
-            # If primary is HuggingFace, create HuggingFace LLM
-            if api_key == HUGGINGFACE_API_KEY or not fallback_api_key:
-                logger.info(f"Creating HuggingFace reviewer LLM: {model_name}")
-                return HuggingFaceLLM(
-                    repo_id=model_name,
-                    huggingface_api_token=api_key,
-                    temperature=temperature,
-                    max_tokens=max_tokens or 2000
-                )
-        except Exception as e:
-            logger.warning(f"Failed to create HuggingFace reviewer LLM, using fallback: {e}")
-    
-    # Use fallback (OpenRouter) or default
-    final_api_key = fallback_api_key or OPENROUTER_API_KEY
-    if not final_api_key:
-        raise ValueError("No API keys available for reviewer LLM")
-    
-    final_base_url = OPENROUTER_BASE_URL
-    
-    llm_kwargs = {
-        "model": model_name,
-        "temperature": temperature,
-        "openai_api_key": final_api_key,
-        "base_url": final_base_url,
-    }
-    
-    if max_tokens:
-        llm_kwargs["max_tokens"] = max_tokens
-    
-    if timeout:
-        llm_kwargs["timeout"] = timeout
-    
-    llm = ChatOpenAI(**llm_kwargs)
-    logger.info(f"Created reviewer/verifier LLM: {model_name}")
-    
-    return llm
+    active_provider = (provider or LLM_PROVIDER).lower()
+
+    if active_provider == "ollama":
+        if ChatOllama is None:
+            raise ValueError(
+                "LLM_PROVIDER=ollama but ChatOllama is unavailable. "
+                "Install a compatible package: langchain-community (0.0.x) or langchain-ollama (newer stack)."
+            )
+
+        target_model = model_name or OLLAMA_MODEL
+        ollama_kwargs = _build_ollama_kwargs(
+            model_name=target_model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        )
+        logger.info(f"Creating Ollama reviewer/verifier LLM: {target_model}")
+        return ChatOllama(**ollama_kwargs)
+
+    def _is_hf_key(key: Optional[str]) -> bool:
+        return bool(key and key.startswith("hf_"))
+
+    # Prefer OpenRouter-compatible keys for reviewer/verifier models.
+    # This avoids accidentally sending HuggingFace tokens to OpenRouter.
+    openrouter_key_candidates = [api_key, fallback_api_key, OPENROUTER_API_KEY]
+    final_openrouter_key = next(
+        (k for k in openrouter_key_candidates if k and not _is_hf_key(k)),
+        None,
+    )
+
+    normalized_model_name = _normalize_openrouter_model_name(model_name)
+
+    if final_openrouter_key:
+        llm_kwargs = {
+            "model": normalized_model_name,
+            "temperature": temperature,
+            "openai_api_key": final_openrouter_key,
+            "base_url": OPENROUTER_BASE_URL,
+        }
+
+        if max_tokens:
+            llm_kwargs["max_tokens"] = max_tokens
+
+        if timeout:
+            llm_kwargs["timeout"] = timeout
+
+        llm = ChatOpenAI(**llm_kwargs)
+        logger.info(f"Created reviewer/verifier LLM: {normalized_model_name}")
+        return llm
+
+    # Fallback to HuggingFace only when a HF key is actually available.
+    hf_key_candidates = [api_key, fallback_api_key, HUGGINGFACE_API_KEY]
+    final_hf_key = next((k for k in hf_key_candidates if _is_hf_key(k)), None)
+
+    if final_hf_key:
+        logger.info(f"Creating HuggingFace reviewer LLM: {model_name}")
+        return HuggingFaceLLM(
+            repo_id=model_name,
+            huggingface_api_token=final_hf_key,
+            temperature=temperature,
+            max_tokens=max_tokens or 2000,
+        )
+
+    raise ValueError("No valid API keys available for reviewer LLM")
 
 
 def create_react_agent_executor(
@@ -247,12 +341,22 @@ def create_react_agent_executor(
         prompt=prompt
     )
     
+    parsing_error_handler: Union[bool, str]
+    if handle_parsing_errors is True:
+        parsing_error_handler = (
+            "Invalid Format. Respond briefly and use EXACTLY this schema in plain text: "
+            "Thought: ...\\nAction: one tool name\\nAction Input: valid input\\n"
+            "or finalize with Final Answer: <valid JSON object>."
+        )
+    else:
+        parsing_error_handler = handle_parsing_errors
+
     # Create executor with error handling
     executor = AgentExecutor(
         agent=agent,
         tools=tools,
         verbose=verbose,
-        handle_parsing_errors=handle_parsing_errors,
+        handle_parsing_errors=parsing_error_handler,
         max_iterations=max_iterations,
         max_execution_time=max_execution_time,
         return_intermediate_steps=return_intermediate_steps
