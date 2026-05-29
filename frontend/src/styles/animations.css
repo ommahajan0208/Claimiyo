@@ -1,0 +1,38 @@
+/* GPU-Accelerated CSS Animations */
+
+/* Clockwise rotation for dotted circles */
+@keyframes rotate-cw {
+  0% {
+    transform: rotateZ(0deg) translateZ(0);
+  }
+  100% {
+    transform: rotateZ(360deg) translateZ(0);
+  }
+}
+
+/* Counter-clockwise rotation for dotted circles */
+@keyframes rotate-ccw {
+  0% {
+    transform: rotateZ(0deg) translateZ(0);
+  }
+  100% {
+    transform: rotateZ(-360deg) translateZ(0);
+  }
+}
+
+/* Smooth spinning for preloader */
+@keyframes spin-smooth {
+  0% {
+    transform: rotate(0deg) translateZ(0);
+  }
+  100% {
+    transform: rotate(360deg) translateZ(0);
+  }
+}
+
+/* Performance hints for animations */
+* {
+  /* Reduces paint/reflow during animations */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
