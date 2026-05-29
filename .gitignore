@@ -24,8 +24,14 @@ wheels/
 *.egg
 
 # Environment
+# Ignore local env files and secrets, but keep the example.
 .env
-.env.local
+.env.*
+!.env.example
+
+# Frontend (Vite/Node)
+frontend/node_modules/
+frontend/dist/
 
 # IDEs
 .vscode/
@@ -35,13 +41,23 @@ wheels/
 *~
 
 # Project specific
+# Uploaded artifacts should not be committed.
 data/uploads/*
 !data/uploads/.gitkeep
+
+# Local JSON db contents are not meant to be tracked.
 data/db/*.json
 
 # Logs
 *.log
 logs/
+
+# Coverage / tests
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+nosetests.xml
 
 # OS
 .DS_Store
