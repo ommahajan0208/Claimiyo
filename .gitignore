@@ -64,3 +64,4 @@ nosetests.xml
 Thumbs.db
 
 WORKFLOW_CYCLE.md
+.agent/
